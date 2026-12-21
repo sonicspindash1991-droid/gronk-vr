@@ -1,14 +1,60 @@
+Done — no GLB conversion. I edited the single `index.html` and set it up to load `Gronk_PlayerModel.fbx` directly from the same folder, with `textures/Fur_Color.png`, `textures/Skin.png`, and `textures/Eyes.png`.
+
+Ready-to-upload folder:
+
+`C:\Users\mpkub\OneDrive\Documents\Default Project\gronk-vr-fbx`
+
+## GitHub Pages, beginner steps
+
+1. Go to GitHub and sign in.
+2. Click **New repository**.
+3. Name it something like `gronk-vr`, choose **Public**, then click **Create repository**.
+4. On the new repository page, click **Add file → Upload files**.
+5. Upload **everything** inside:
+   `C:\Users\mpkub\OneDrive\Documents\Default Project\gronk-vr-fbx`
+
+   That means the repo root should contain:
+   - `index.html`
+   - `Gronk_PlayerModel.fbx`
+   - `concrete_texture.png`
+   - `gronklogo.png`
+   - `bootup.wav`
+   - `concretestep1.wav`
+   - `concretestep2.wav`
+   - `textures/Fur_Color.png`
+   - `textures/Skin.png`
+   - `textures/Eyes.png`
+
+   Keep the `textures` folder named exactly `textures`. GitHub is case-sensitive.
+6. Click **Commit changes**.
+7. In your repo, click **Settings → Pages**.
+8. Under **Build and deployment**:
+   - Source: **Deploy from a branch**
+   - Branch: **main**
+   - Folder: **/ (root)**
+9. Click **Save**.
+10. Wait a minute or two, then open:
+   `https://YOUR_GITHUB_NAME.github.io/gronk-vr/`
+11. In the Meta Quest Browser, open that HTTPS address in its own tab and press **Activate VR Mode**.
+
+To update later: upload the new `index.html` again, commit, then refresh the page.
+
+## Full edited `index.html`
+
+```html
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>gronk</title>
+<link rel="icon" href="data:,">
 <!--
   gronk: one-file version. Everything is in this file; edit it with any text editor.
   - Text and buttons: the <body> section just below the styles.
   - Look of the start screen: the <style> section.
-  - Monkey colors: search for MONKEY_COLORS.
+  - Gronk colors: search for MONKEY_COLORS.
+  - Player model: Gronk_PlayerModel.fbx in this folder, with textures/ next to it.
   - The map: search for "blocks = [" (centre x,y,z / size x,y,z / color, in metres).
   - Movement feel (gravity, jump strength...): search for TUNING.
   VR only starts from a web address that begins with https:// (or localhost),
@@ -36,7 +82,12 @@
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Comic+Neue:wght@400;700&display=swap">
 <script type="importmap">
-{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" } }
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+  }
+}
 </script>
 </head>
 <body>
@@ -44,7 +95,7 @@
 <div id="menu">
   <h1 class="panel">gronk</h1>
   <div id="bottom">
-    <div id="colors" class="panel"><span>Monkey color</span><div id="swatches"></div></div>
+    <div id="colors" class="panel"><span>Gronk color</span><div id="swatches"></div></div>
     <button id="activate-vr" type="button">Activate VR Mode</button>
     <p id="no-vr" class="panel" hidden>VR isn't available here. Open this page in the Meta Quest Browser, in its own tab, then press the big button.</p>
     <p class="panel">Push off the ground and walls with your hands to move, and swing down fast to jump.
@@ -62,6 +113,7 @@ var MONKEY_COLORS = [
 
 // ../../dev-server/src/game/game.ts
 import * as THREE3 from "three";
+import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 
 // ../../dev-server/src/game/sim/locomotion.ts
 var TUNING = {
@@ -318,7 +370,7 @@ var blocks = [
   { centre: [-10.5, 5.6, 2], size: [0.7, 0.25, 1.6], color: WOOD },
   { centre: [6, 2, -12], size: [0.8, 4, 0.8], color: WOOD },
   { centre: [6, 4.6, -12], size: [3.2, 1.4, 3.2], color: LEAF },
-  { centre: [12, 2.5, -6], size: [0.8, 5, 0.8], color: WOOD },
+  { centre: [12, 2.5, -6], size: [0.8, 4, 0.8], color: WOOD },
   { centre: [12, 5.6, -6], size: [3.6, 1.4, 3.6], color: LEAF },
   { centre: [-14, 1.75, -6], size: [0.8, 3.5, 0.8], color: WOOD },
   { centre: [-14, 4.1, -6], size: [3, 1.2, 3], color: LEAF },
@@ -485,6 +537,369 @@ class Monkey {
   }
 }
 
+// ../../dev-server/src/game/scene/gronk.ts
+// Loads Gronk_PlayerModel.fbx directly. No GLB conversion and no build step.
+var GRONK_MODEL_URL = "Gronk_PlayerModel.fbx";
+var GRONK_TEXTURE_URLS = {
+  fur: "textures/Fur_Color.png",
+  skin: "textures/Skin.png",
+  eyes: "textures/Eyes.png"
+};
+var GRONK_HEAD_MESHES = new Set(["Head", "Ear_L", "Ear_R", "Eye_L", "Eye_R", "Nose"]);
+var GRONK_X = new THREE.Vector3(1, 0, 0);
+var GRONK_Y = new THREE.Vector3(0, 1, 0);
+var GRONK_CONTROLLER_FORWARD = new THREE.Vector3(0, 0, -1);
+var GRONK_CONTROLLER_UP = new THREE.Vector3(0, 1, 0);
+
+class GronkAvatar {
+  group = new THREE.Group;
+  model = new THREE.Group;
+  bones = new Map;
+  rest = new Map;
+  meshes = new Map;
+  headMeshes = [];
+  mouthMeshes = [];
+  furMaterials = [];
+  segments = [null, null];
+  headOffset = new THREE.Vector3;
+  loaded = false;
+  fallback = null;
+  color = "#2f7cf6";
+  headVisible = true;
+  pose = null;
+  constructor(color) {
+    this.color = color;
+    this.group.add(this.model);
+    this.load();
+  }
+  loadTexture(url) {
+    const texture = new THREE.TextureLoader().load(url);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    return texture;
+  }
+  async load() {
+    try {
+      const fbx = await new FBXLoader().loadAsync(GRONK_MODEL_URL);
+      // The FBX faces +Z; Three.js/camera forward is -Z.
+      fbx.rotation.y = Math.PI;
+      this.model.add(fbx);
+      this.group.updateMatrixWorld(true);
+
+      let skeletonMesh = null;
+      fbx.traverse((object) => {
+        if (!skeletonMesh && object.isSkinnedMesh)
+          skeletonMesh = object;
+      });
+      if (!skeletonMesh)
+        throw new Error("Gronk FBX has no skinned mesh");
+
+      // FBXLoader gives every mesh its own duplicated bone chain. Rebind all
+      // meshes to one real hierarchy so posing one bone moves the whole model.
+      fbx.updateMatrixWorld(true);
+      const boneNames = skeletonMesh.skeleton.bones.map((bone) => bone.name);
+      const childHints = {
+        root: ["spine"],
+        spine: ["neck", "shoulder_L", "shoulder_R"],
+        neck: ["head"],
+        head: ["eye_L", "eye_R"],
+        shoulder_L: ["upperarm_L"],
+        shoulder_R: ["upperarm_R"],
+        upperarm_L: ["lowerarm_L"],
+        upperarm_R: ["lowerarm_R"],
+        lowerarm_L: ["hand_L"],
+        lowerarm_R: ["hand_R"],
+        hand_L: ["index1_L", "pinkie1_L", "thumb1_L"],
+        hand_R: ["index1_R", "pinkie1_R", "thumb1_R"],
+        index1_L: ["index2_L"], index2_L: ["index3_L"],
+        pinkie1_L: ["pinkie2_L"], pinkie2_L: ["pinkie3_L"],
+        thumb1_L: ["thumb2_L"], thumb2_L: ["thumb3_L"],
+        index1_R: ["index2_R"], index2_R: ["index3_R"],
+        pinkie1_R: ["pinkie2_R"], pinkie2_R: ["pinkie3_R"],
+        thumb1_R: ["thumb2_R"], thumb2_R: ["thumb3_R"]
+      };
+      const parentOf = (name) => {
+        if (name === "root") return null;
+        if (name === "spine" || name === "neck") return name === "spine" ? "root" : "spine";
+        if (name === "head") return "neck";
+        if (name === "eye_L" || name === "eye_R") return "head";
+        const match = name.match(/^(shoulder|upperarm|lowerarm|hand)_([LR])$/);
+        if (match) {
+          const side = match[2];
+          if (match[1] === "shoulder") return "spine";
+          if (match[1] === "upperarm") return "shoulder_" + side;
+          if (match[1] === "lowerarm") return "upperarm_" + side;
+          return "lowerarm_" + side;
+        }
+        const finger = name.match(/^(index|pinkie|thumb)([123])_([LR])$/);
+        if (finger) {
+          const digit = Number(finger[2]);
+          const side = finger[3];
+          if (digit === 1)
+            return "hand_" + side;
+          return finger[1] + (digit - 1) + "_" + side;
+        }
+        return null;
+      };
+      const canonical = new Map;
+      boneNames.forEach((name, index) => {
+        const hints = childHints[name] || [];
+        const parent = canonical.get(parentOf(name));
+        let chosen = null;
+        let fallback = null;
+        fbx.traverse((object) => {
+          if (!object.isBone || object.name !== name || chosen)
+            return;
+          const hasHintedChild = hints.some((hint) =>
+            object.children.some((child) => child.isBone && child.name === hint)
+          );
+          if (parent && object.parent === parent && !hasHintedChild)
+            chosen = object;
+          else if (hasHintedChild)
+            chosen = object;
+          else if (!fallback)
+            fallback = object;
+        });
+        canonical.set(name, chosen || fallback || skeletonMesh.skeleton.bones[index]);
+      });
+      const sharedBones = boneNames.map((name) => canonical.get(name));
+      const sharedSkeleton = new THREE.Skeleton(sharedBones);
+      sharedSkeleton.calculateInverses();
+      fbx.traverse((object) => {
+        if (object.isSkinnedMesh)
+          object.bind(sharedSkeleton, object.bindMatrix);
+      });
+      for (const bone of sharedBones)
+        this.bones.set(bone.name, bone);
+
+      const furTexture = this.loadTexture(GRONK_TEXTURE_URLS.fur);
+      const skinTexture = this.loadTexture(GRONK_TEXTURE_URLS.skin);
+      const eyesTexture = this.loadTexture(GRONK_TEXTURE_URLS.eyes);
+      fbx.traverse((object) => {
+        if (object.isSkinnedMesh) {
+          object.frustumCulled = false;
+          this.meshes.set(object.name, object);
+          if (GRONK_HEAD_MESHES.has(object.name))
+            this.headMeshes.push(object);
+          if (object.morphTargetDictionary && object.morphTargetDictionary.MouthOpen !== undefined)
+            this.mouthMeshes.push(object);
+          const materials = Array.isArray(object.material) ? object.material : [object.material];
+          for (const material of materials) {
+            if (!material)
+              continue;
+            const name = (material.name || "").toLowerCase();
+            if (name.includes("fur")) {
+              material.map = furTexture;
+              material.color.set(this.color);
+              this.furMaterials.push(material);
+            } else if (name.includes("skin")) {
+              material.map = skinTexture;
+              material.color.set("#ffffff");
+            } else if (name.includes("eyes")) {
+              material.map = eyesTexture;
+              material.color.set("#ffffff");
+            }
+            material.needsUpdate = true;
+          }
+        }
+      });
+
+      const head = this.bones.get("head");
+      if (!head)
+        throw new Error("Gronk FBX has no head bone");
+      head.getWorldPosition(this.headOffset);
+      this.rememberRest();
+      this.loaded = true;
+      this.setColor(this.color);
+      this.setHeadVisible(this.headVisible);
+      if (this.pose)
+        this.applyPose(this.pose);
+    } catch (error) {
+      console.error("Could not load Gronk FBX; using the old monkey instead.", error);
+      this.useFallback();
+    }
+  }
+  rememberRest() {
+    const names = [
+      "root", "spine", "neck", "head",
+      "shoulder_L", "upperarm_L", "lowerarm_L", "hand_L",
+      "shoulder_R", "upperarm_R", "lowerarm_R", "hand_R",
+      "index1_L", "index2_L", "index3_L",
+      "pinkie1_L", "pinkie2_L", "pinkie3_L",
+      "thumb1_L", "thumb2_L", "thumb3_L",
+      "index1_R", "index2_R", "index3_R",
+      "pinkie1_R", "pinkie2_R", "pinkie3_R",
+      "thumb1_R", "thumb2_R", "thumb3_R"
+    ];
+    for (const name of names) {
+      const bone = this.bones.get(name);
+      if (bone)
+        this.rest.set(name, {
+          position: bone.position.clone(),
+          quaternion: bone.quaternion.clone(),
+          scale: bone.scale.clone()
+        });
+    }
+    const sides = ["L", "R"];
+    sides.forEach((side, index) => {
+      const upper = this.bones.get("upperarm_" + side);
+      const lower = this.bones.get("lowerarm_" + side);
+      const hand = this.bones.get("hand_" + side);
+      if (!upper || !lower || !hand)
+        return;
+      const a = upper.getWorldPosition(new THREE.Vector3());
+      const b = lower.getWorldPosition(new THREE.Vector3());
+      const c = hand.getWorldPosition(new THREE.Vector3());
+      this.segments[index] = {
+        upper,
+        lower,
+        hand,
+        length1: a.distanceTo(b),
+        length2: b.distanceTo(c),
+        armMesh: this.meshes.get("Arm_" + side) || null,
+        handMesh: this.meshes.get("Hand_" + side) || null
+      };
+    });
+  }
+  resetBones() {
+    for (const [name, saved] of this.rest) {
+      const bone = this.bones.get(name);
+      if (!bone)
+        continue;
+      bone.position.copy(saved.position);
+      bone.quaternion.copy(saved.quaternion);
+      bone.scale.copy(saved.scale);
+    }
+  }
+  useFallback() {
+    if (this.fallback)
+      return;
+    this.fallback = new Monkey(this.color);
+    this.group.add(this.fallback.group);
+    this.loaded = true;
+    this.fallback.setHeadVisible(this.headVisible);
+    if (this.pose)
+      this.fallback.setPose(this.pose);
+  }
+  setColor(color) {
+    this.color = color;
+    if (this.fallback)
+      this.fallback.setColor(color);
+    for (const material of this.furMaterials) {
+      material.color.set(color);
+      material.needsUpdate = true;
+    }
+  }
+  setHeadVisible(visible) {
+    this.headVisible = visible;
+    if (this.fallback)
+      this.fallback.setHeadVisible(visible);
+    for (const mesh of this.headMeshes)
+      mesh.visible = visible;
+  }
+  setPose(pose) {
+    this.pose = pose;
+    if (this.fallback)
+      this.fallback.setPose(pose);
+    else if (this.loaded)
+      this.applyPose(pose);
+  }
+  applyPose(pose) {
+    this.resetBones();
+    this.group.quaternion.copy(pose.headQuat);
+    this.group.position.copy(pose.headPos).sub(
+      this.headOffset.clone().applyQuaternion(pose.headQuat)
+    );
+    for (const mesh of this.mouthMeshes) {
+      const index = mesh.morphTargetDictionary?.MouthOpen;
+      if (index !== undefined && mesh.morphTargetInfluences)
+        mesh.morphTargetInfluences[index] = 0;
+    }
+    this.group.updateMatrixWorld(true);
+    for (let i = 0;i < 2; i++)
+      this.poseArm(i, pose.hands[i]);
+  }
+  aimBone(bone, child, target) {
+    const bonePos = bone.getWorldPosition(new THREE.Vector3());
+    const childPos = child.getWorldPosition(new THREE.Vector3());
+    const restDirection = childPos.sub(bonePos).normalize();
+    const wantedDirection = target.clone().sub(bonePos).normalize();
+    if (restDirection.lengthSq() < 0.5 || wantedDirection.lengthSq() < 0.5)
+      return;
+    const delta = new THREE.Quaternion().setFromUnitVectors(restDirection, wantedDirection);
+    const parentQuaternion = bone.parent.getWorldQuaternion(new THREE.Quaternion());
+    const worldQuaternion = bone.getWorldQuaternion(new THREE.Quaternion());
+    bone.quaternion.copy(parentQuaternion.invert().multiply(delta).multiply(worldQuaternion));
+  }
+  orientHand(bone, controllerQuaternion) {
+    const forward = GRONK_CONTROLLER_FORWARD.clone().applyQuaternion(controllerQuaternion).normalize();
+    const up = GRONK_CONTROLLER_UP.clone().applyQuaternion(controllerQuaternion);
+    up.addScaledVector(forward, -up.dot(forward));
+    if (up.lengthSq() < 0.000001)
+      up.set(0, 1, 0).addScaledVector(forward, -forward.y);
+    up.normalize();
+    const right = new THREE.Vector3().crossVectors(forward, up).normalize();
+    const wanted = new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(right, forward, up)
+    );
+    const parentQuaternion = bone.parent.getWorldQuaternion(new THREE.Quaternion());
+    bone.quaternion.copy(parentQuaternion.invert().multiply(wanted));
+  }
+  curlFingers(side, curls) {
+    const sign = side === "L" ? 1 : -1;
+    const groups = [
+      ["thumb", curls[0] ?? 0, 0.95],
+      ["index", curls[1] ?? 0, 1.15],
+      ["pinkie", curls[2] ?? 0, 1.15]
+    ];
+    for (const [finger, curl, amount] of groups) {
+      const bend = 0.1 + 0.9 * Math.min(1, Math.max(0, curl));
+      for (let joint = 1;joint <= 3; joint++) {
+        const name = finger + joint + "_" + side;
+        const bone = this.bones.get(name);
+        const saved = this.rest.get(name);
+        if (!bone || !saved)
+          continue;
+        bone.quaternion.copy(saved.quaternion);
+        const jointAmount = sign * bend * amount * (joint === 3 ? 0.65 : 1);
+        bone.quaternion.multiply(
+          new THREE.Quaternion().setFromAxisAngle(GRONK_X, jointAmount)
+        );
+      }
+    }
+  }
+  poseArm(index, handPose) {
+    const segment = this.segments[index];
+    if (!segment)
+      return;
+    const visible = handPose !== null && handPose !== undefined;
+    if (segment.armMesh)
+      segment.armMesh.visible = visible;
+    if (segment.handMesh)
+      segment.handMesh.visible = visible;
+    if (!visible)
+      return;
+
+    const upperPos = segment.upper.getWorldPosition(new THREE.Vector3());
+    const distance = upperPos.distanceTo(handPose.pos);
+    const reach = Math.max(0.001, segment.length1 + segment.length2);
+    const stretch = Math.min(3.5, Math.max(0.55, distance / reach));
+    // Scale only along the bone's Y axis so the arm gets longer, not fatter.
+    segment.upper.scale.set(1, stretch, 1);
+    segment.lower.scale.set(1, 1, 1);
+    segment.hand.scale.set(1, 1 / stretch, 1);
+    this.group.updateMatrixWorld(true);
+
+    this.aimBone(segment.upper, segment.lower, handPose.pos);
+    this.group.updateMatrixWorld(true);
+    this.aimBone(segment.lower, segment.hand, handPose.pos);
+    this.group.updateMatrixWorld(true);
+    this.orientHand(segment.hand, handPose.quat);
+    this.group.updateMatrixWorld(true);
+    this.curlFingers(index === 0 ? "L" : "R", handPose.curls);
+  }
+}
+
 // ../../dev-server/src/game/scene/world.ts
 import * as THREE2 from "three";
 var SKY = "#9ed8ff";
@@ -610,8 +1025,8 @@ function createGame(container, options) {
   const rig = new THREE3.Group;
   rig.add(camera);
   scene.add(rig);
-  const player = new Monkey(options.color);
-  const reflection = new Monkey(options.color);
+  const player = new GronkAvatar(options.color);
+  const reflection = new GronkAvatar(options.color);
   scene.add(player.group, reflection.group);
   // Boot intro overlay (black screen + logo)
   const introGroup = new THREE3.Group();
@@ -937,3 +1352,4 @@ startButton.onclick = async () => {
 </script>
 </body>
 </html>
+```
