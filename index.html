@@ -69,7 +69,7 @@ var TUNING = {
   HAND_RADIUS: 0.06,
   HEAD_RADIUS: 0.2,
   TORSO_RADIUS: 0.26,
-  TORSO_DROP: 0.35,
+  TORSO_DROP: 0.28,
   JUMP_MULTIPLIER: 1.15,
   MAX_JUMP_SPEED: 7,
   MAX_ARM_LENGTH: 1.1,
@@ -407,7 +407,6 @@ class Monkey {
   torso = new THREE.Group;
   hands;
   arms;
-  legs;
   tmpA = new THREE.Vector3;
   tmpB = new THREE.Vector3;
   constructor(color) {
@@ -444,14 +443,6 @@ class Monkey {
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.12, 10), this.fur);
     neck.position.y = 0.18;
     this.torso.add(chest, belly, neck);
-    // Legs for a more complete model (approximate FBX style)
-    this.legs = [];
-    for (const x of [-0.12, 0.12]) {
-      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.45, 4, 10), this.fur);
-      leg.position.set(x, -0.35, 0);
-      this.torso.add(leg);
-      this.legs.push(leg);
-    }
     this.hands = [makeHand(-1, this.fur, this.skin), makeHand(1, this.fur, this.skin)];
     const armGeometry = new THREE.CylinderGeometry(0.045, 0.05, 1, 12);
     this.arms = [new THREE.Mesh(armGeometry, this.fur), new THREE.Mesh(armGeometry, this.fur)];
@@ -469,7 +460,10 @@ class Monkey {
     const forward = this.tmpA.set(0, 0, -1).applyQuaternion(pose.headQuat);
     const yaw = Math.atan2(-forward.x, -forward.z);
     this.torso.position.copy(pose.headPos);
-    this.torso.position.y -= 0.38;
+    this.torso.position.y -= 0.32;
+    // Offset a bit backward relative to facing so it's less visible looking down
+    this.torso.position.x -= Math.sin(yaw) * 0.08;
+    this.torso.position.z -= Math.cos(yaw) * 0.08;
     this.torso.rotation.set(0, yaw, 0);
     for (let i = 0;i < 2; i++) {
       const hand = this.hands[i];
@@ -543,11 +537,23 @@ function buildWorld(scene) {
   scene.add(sun);
   const texture = makeTileTexture();
   const materials = new Map;
+  // Simple concrete texture for the main ground
+  const concreteTex = new THREE2.TextureLoader().load("concrete_texture.png");
+  concreteTex.wrapS = concreteTex.wrapT = THREE2.RepeatWrapping;
+  concreteTex.repeat.set(8, 8);
+  concreteTex.colorSpace = THREE2.SRGBColorSpace;
+  const concreteMat = new THREE2.MeshLambertMaterial({ map: concreteTex });
   for (const block of MAP_BLOCKS) {
-    let material = materials.get(block.color);
-    if (!material) {
-      material = new THREE2.MeshLambertMaterial({ color: block.color, map: texture });
-      materials.set(block.color, material);
+    let material;
+    // Use concrete for the large ground plane (first block)
+    if (block.centre[1] === -0.5 && block.size[0] === 44) {
+      material = concreteMat;
+    } else {
+      material = materials.get(block.color);
+      if (!material) {
+        material = new THREE2.MeshLambertMaterial({ color: block.color, map: texture });
+        materials.set(block.color, material);
+      }
     }
     const mesh = new THREE2.Mesh(blockGeometry(...block.size), material);
     mesh.position.set(...block.centre);
@@ -610,15 +616,15 @@ function createGame(container, options) {
   // Boot intro overlay (black screen + logo)
   const introGroup = new THREE3.Group();
   const blackMat = new THREE3.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
-  const blackPlane = new THREE3.Mesh(new THREE3.PlaneGeometry(4, 4), blackMat);
-  blackPlane.position.z = -0.6;
+  const blackPlane = new THREE3.Mesh(new THREE3.PlaneGeometry(5, 5), blackMat);
+  blackPlane.position.z = -1.5;
   introGroup.add(blackPlane);
   const logoLoader = new THREE3.TextureLoader();
   const logoTex = logoLoader.load("gronklogo.png");
   logoTex.colorSpace = THREE3.SRGBColorSpace;
   const logoMat = new THREE3.MeshBasicMaterial({ map: logoTex, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
-  const logoPlane = new THREE3.Mesh(new THREE3.PlaneGeometry(2.2, 0.9), logoMat); // wide logo
-  logoPlane.position.z = -0.55;
+  const logoPlane = new THREE3.Mesh(new THREE3.PlaneGeometry(3.0, 1.2), logoMat); // wider/larger so readable from further
+  logoPlane.position.z = -1.4;
   introGroup.add(logoPlane);
   camera.add(introGroup);
   introGroup.visible = false;
@@ -626,6 +632,14 @@ function createGame(container, options) {
   let introStart = 0;
   const bootAudio = new Audio("bootup.wav");
   bootAudio.preload = "auto";
+  const stepSounds = [new Audio("concretestep1.wav"), new Audio("concretestep2.wav")];
+  stepSounds.forEach(a => { a.preload = "auto"; a.volume = 0.7; });
+  let lastHandTouch = [false, false];
+  function playStep() {
+    const s = stepSounds[Math.floor(Math.random() * stepSounds.length)];
+    s.currentTime = 0;
+    s.play().catch(() => {});
+  }
   function startIntro() {
     introGroup.visible = true;
     blackMat.opacity = 1;
@@ -747,20 +761,22 @@ function createGame(container, options) {
       input.hands[i] = grip ? toWorldAxes(grip.transform.position) : null;
     }
     stepPlayer(state, input, MAP_BOXES, dt, SPAWN);
-    // Controller rumble on movement / contact
-    for (const source of frame.session.inputSources) {
-      const index = source.handedness === "left" ? 0 : source.handedness === "right" ? 1 : -1;
-      if (index < 0) continue;
-      const actuator = source.gamepad?.hapticActuators?.[0];
-      if (!actuator) continue;
-      const hand = state.hands[index];
-      const handLocal = input.hands[index];
-      const handDist = (hand.init && handLocal) ? len(sub(hand.pos, add(state.pos, handLocal))) : 0;
-      const moving = hand.touching || len(state.vel) > 0.8 || handDist > 0.15;
-      if (moving) {
-        const intensity = hand.touching ? 0.6 : 0.35;
-        actuator.pulse(intensity, 40).catch(() => {});
+    // Short vibration + step SFX only on the moment a hand lands on the floor
+    for (let i = 0; i < 2; i++) {
+      const hand = state.hands[i];
+      const wasTouching = lastHandTouch[i];
+      const nowTouching = hand.touching && hand.pos.y < 0.4; // near ground / concrete top
+      if (nowTouching && !wasTouching) {
+        playStep();
+        // Find the matching controller and pulse short
+        for (const source of frame.session.inputSources) {
+          const index = source.handedness === "left" ? 0 : source.handedness === "right" ? 1 : -1;
+          if (index !== i) continue;
+          const actuator = source.gamepad?.hapticActuators?.[0];
+          if (actuator) actuator.pulse(0.5, 25).catch(() => {});
+        }
       }
+      lastHandTouch[i] = hand.touching;
     }
     rig.position.set(state.pos.x, state.pos.y, state.pos.z);
     rig.rotation.set(0, yaw, 0);
@@ -838,6 +854,7 @@ function createGame(container, options) {
   window.addEventListener("resize", onResize);
   const onStart = () => {
     respawn(state, SPAWN);
+    lastHandTouch = [false, false];
     yaw = 0;
     turnArmed = true;
     startIntro();
