@@ -6,7 +6,7 @@
 <title>gronk</title>
 <!--
   gronk: one-file version. Everything is in this file; edit it with any text editor.
-  - Text and buttons: the <body> section just below the styles.
+  - Text and buttons: the <body> section just below the stylaes.
   - Look of the start screen: the <style> section.
   - Monkey colors: search for MONKEY_COLORS.
   - The map: search for "blocks = [" (centre x,y,z / size x,y,z / color, in metres).
@@ -69,7 +69,7 @@ var TUNING = {
   HAND_RADIUS: 0.06,
   HEAD_RADIUS: 0.2,
   TORSO_RADIUS: 0.26,
-  TORSO_DROP: 0.28,
+  TORSO_DROP: 0.35,
   JUMP_MULTIPLIER: 1.15,
   MAX_JUMP_SPEED: 7,
   MAX_ARM_LENGTH: 1.1,
@@ -412,39 +412,34 @@ class Monkey {
   constructor(color) {
     this.fur.color.set(color);
     const dark = new THREE.MeshLambertMaterial({ color: "#1b1b1f" });
-    // Improved head to look more detailed like a character model
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.16, 24, 18), this.fur);
-    const face = new THREE.Mesh(new THREE.SphereGeometry(0.12, 24, 18), this.skin);
-    face.scale.set(1.05, 0.95, 0.65);
-    face.position.set(0, -0.01, -0.095);
-    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), this.skin);
-    muzzle.scale.set(1.15, 0.85, 0.85);
-    muzzle.position.set(0, -0.07, -0.135);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 16), this.fur);
+    const face = new THREE.Mesh(new THREE.SphereGeometry(0.125, 20, 16), this.skin);
+    face.scale.set(1, 0.92, 0.6);
+    face.position.set(0, -0.005, -0.1);
+    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 12), this.skin);
+    muzzle.scale.set(1.1, 0.8, 0.8);
+    muzzle.position.set(0, -0.065, -0.14);
     this.head.add(skull, face, muzzle);
     for (const x of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 10), dark);
-      eye.position.set(x * 0.048, 0.028, -0.16);
-      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), this.fur);
-      ear.scale.set(0.55, 1.1, 0.7);
-      ear.position.set(x * 0.17, 0.015, 0);
-      const earInner = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 10), this.skin);
-      earInner.scale.set(0.5, 1, 0.8);
-      earInner.position.set(x * 0.18, 0.015, -0.01);
-      const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 6), dark);
-      nostril.position.set(x * 0.015, -0.048, -0.195);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), dark);
+      eye.position.set(x * 0.05, 0.03, -0.168);
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), this.fur);
+      ear.scale.set(0.5, 1, 1);
+      ear.position.set(x * 0.175, 0.02, 0);
+      const earInner = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 10), this.skin);
+      earInner.scale.set(0.5, 1, 1);
+      earInner.position.set(x * 0.185, 0.02, -0.012);
+      const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), dark);
+      nostril.position.set(x * 0.016, -0.05, -0.2);
       this.head.add(eye, ear, earInner, nostril);
     }
-    // Better torso with more volume
-    const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.22, 6, 16), this.fur);
-    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.16, 18, 14), this.skin);
-    belly.scale.set(1.1, 1.2, 0.55);
-    belly.position.set(0, -0.04, -0.12);
-    // Neck
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.12, 10), this.fur);
-    neck.position.y = 0.18;
-    this.torso.add(chest, belly, neck);
+    const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.2, 4, 16), this.fur);
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), this.skin);
+    belly.scale.set(1, 1.15, 0.5);
+    belly.position.set(0, -0.03, -0.13);
+    this.torso.add(chest, belly);
     this.hands = [makeHand(-1, this.fur, this.skin), makeHand(1, this.fur, this.skin)];
-    const armGeometry = new THREE.CylinderGeometry(0.045, 0.05, 1, 12);
+    const armGeometry = new THREE.CylinderGeometry(0.04, 0.045, 1, 10);
     this.arms = [new THREE.Mesh(armGeometry, this.fur), new THREE.Mesh(armGeometry, this.fur)];
     this.group.add(this.head, this.torso, ...this.arms, ...this.hands.map((h) => h.group));
   }
@@ -460,10 +455,7 @@ class Monkey {
     const forward = this.tmpA.set(0, 0, -1).applyQuaternion(pose.headQuat);
     const yaw = Math.atan2(-forward.x, -forward.z);
     this.torso.position.copy(pose.headPos);
-    this.torso.position.y -= 0.32;
-    // Offset a bit backward relative to facing so it's less visible looking down
-    this.torso.position.x -= Math.sin(yaw) * 0.08;
-    this.torso.position.z -= Math.cos(yaw) * 0.08;
+    this.torso.position.y -= 0.4;
     this.torso.rotation.set(0, yaw, 0);
     for (let i = 0;i < 2; i++) {
       const hand = this.hands[i];
@@ -475,7 +467,7 @@ class Monkey {
       hand.group.position.copy(handPose.pos);
       hand.group.quaternion.copy(handPose.quat);
       setCurls(hand, handPose.curls);
-      const shoulder = this.tmpA.set(hand.side * 0.22, 0.12, 0).applyAxisAngle(UP, yaw).add(this.torso.position);
+      const shoulder = this.tmpA.set(hand.side * 0.2, 0.1, 0).applyAxisAngle(UP, yaw).add(this.torso.position);
       const reach = this.tmpB.copy(handPose.pos).sub(shoulder);
       const length = Math.max(0.01, reach.length());
       arm.position.copy(shoulder).addScaledVector(reach, 0.5);
@@ -537,23 +529,11 @@ function buildWorld(scene) {
   scene.add(sun);
   const texture = makeTileTexture();
   const materials = new Map;
-  // Simple concrete texture for the main ground
-  const concreteTex = new THREE2.TextureLoader().load("concrete_texture.png");
-  concreteTex.wrapS = concreteTex.wrapT = THREE2.RepeatWrapping;
-  concreteTex.repeat.set(8, 8);
-  concreteTex.colorSpace = THREE2.SRGBColorSpace;
-  const concreteMat = new THREE2.MeshLambertMaterial({ map: concreteTex });
   for (const block of MAP_BLOCKS) {
-    let material;
-    // Use concrete for the large ground plane (first block)
-    if (block.centre[1] === -0.5 && block.size[0] === 44) {
-      material = concreteMat;
-    } else {
-      material = materials.get(block.color);
-      if (!material) {
-        material = new THREE2.MeshLambertMaterial({ color: block.color, map: texture });
-        materials.set(block.color, material);
-      }
+    let material = materials.get(block.color);
+    if (!material) {
+      material = new THREE2.MeshLambertMaterial({ color: block.color, map: texture });
+      materials.set(block.color, material);
     }
     const mesh = new THREE2.Mesh(blockGeometry(...block.size), material);
     mesh.position.set(...block.centre);
@@ -613,60 +593,6 @@ function createGame(container, options) {
   const player = new Monkey(options.color);
   const reflection = new Monkey(options.color);
   scene.add(player.group, reflection.group);
-  // Boot intro overlay (black screen + logo)
-  const introGroup = new THREE3.Group();
-  const blackMat = new THREE3.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
-  const blackPlane = new THREE3.Mesh(new THREE3.PlaneGeometry(5, 5), blackMat);
-  blackPlane.position.z = -1.5;
-  introGroup.add(blackPlane);
-  const logoLoader = new THREE3.TextureLoader();
-  const logoTex = logoLoader.load("gronklogo.png");
-  logoTex.colorSpace = THREE3.SRGBColorSpace;
-  const logoMat = new THREE3.MeshBasicMaterial({ map: logoTex, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
-  const logoPlane = new THREE3.Mesh(new THREE3.PlaneGeometry(3.0, 1.2), logoMat); // wider/larger so readable from further
-  logoPlane.position.z = -1.4;
-  introGroup.add(logoPlane);
-  camera.add(introGroup);
-  introGroup.visible = false;
-  let introActive = false;
-  let introStart = 0;
-  const bootAudio = new Audio("bootup.wav");
-  bootAudio.preload = "auto";
-  const stepSounds = [new Audio("concretestep1.wav"), new Audio("concretestep2.wav")];
-  stepSounds.forEach(a => { a.preload = "auto"; a.volume = 0.7; });
-  let lastHandTouch = [false, false];
-  function playStep() {
-    const s = stepSounds[Math.floor(Math.random() * stepSounds.length)];
-    s.currentTime = 0;
-    s.play().catch(() => {});
-  }
-  function startIntro() {
-    introGroup.visible = true;
-    blackMat.opacity = 1;
-    logoMat.opacity = 1;
-    scene.background = new THREE3.Color(0x000000);
-    scene.fog = null; // hide fog during intro
-    introStart = performance.now();
-    introActive = true;
-    bootAudio.currentTime = 0;
-    bootAudio.play().catch(() => {});
-  }
-  function updateIntro() {
-    if (!introActive) return;
-    const elapsed = (performance.now() - introStart) / 1000;
-    const soundDur = 3.2;
-    if (elapsed > soundDur) {
-      const fadeT = Math.min(1, (elapsed - soundDur) / 1.2);
-      blackMat.opacity = 1 - fadeT;
-      logoMat.opacity = 1 - fadeT;
-      if (fadeT >= 1) {
-        introActive = false;
-        introGroup.visible = false;
-        scene.background = new THREE3.Color(SKY);
-        scene.fog = new THREE3.Fog(SKY, 22, 70);
-      }
-    }
-  }
   const state = createPlayer(SPAWN);
   let yaw = 0;
   let turnArmed = true;
@@ -761,23 +687,6 @@ function createGame(container, options) {
       input.hands[i] = grip ? toWorldAxes(grip.transform.position) : null;
     }
     stepPlayer(state, input, MAP_BOXES, dt, SPAWN);
-    // Short vibration + step SFX only on the moment a hand lands on the floor
-    for (let i = 0; i < 2; i++) {
-      const hand = state.hands[i];
-      const wasTouching = lastHandTouch[i];
-      const nowTouching = hand.touching && hand.pos.y < 0.4; // near ground / concrete top
-      if (nowTouching && !wasTouching) {
-        playStep();
-        // Find the matching controller and pulse short
-        for (const source of frame.session.inputSources) {
-          const index = source.handedness === "left" ? 0 : source.handedness === "right" ? 1 : -1;
-          if (index !== i) continue;
-          const actuator = source.gamepad?.hapticActuators?.[0];
-          if (actuator) actuator.pulse(0.5, 25).catch(() => {});
-        }
-      }
-      lastHandTouch[i] = hand.touching;
-    }
     rig.position.set(state.pos.x, state.pos.y, state.pos.z);
     rig.rotation.set(0, yaw, 0);
     yawQuat.setFromAxisAngle(UP2, yaw);
@@ -835,7 +744,6 @@ function createGame(container, options) {
     player.setHeadVisible(!inVR);
     player.setPose(pose);
     mirrorPose();
-    updateIntro();
     renderer.render(scene, camera);
     if (!ready) {
       ready = true;
@@ -854,10 +762,8 @@ function createGame(container, options) {
   window.addEventListener("resize", onResize);
   const onStart = () => {
     respawn(state, SPAWN);
-    lastHandTouch = [false, false];
     yaw = 0;
     turnArmed = true;
-    startIntro();
     options.onSessionChange(true);
   };
   const onEnd = () => {
