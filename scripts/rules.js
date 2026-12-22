@@ -7,17 +7,26 @@ export function advancePlayer(booting, state, input, boxes, dt, spawn, step) {
   if (booting) return;
   step(state, input, boxes, dt, spawn);
 }
-// Vibration and the step sound on every surface, except blocks marked
-// quiet: true in map.js, which only vibrate.
-export function contactFeedback(booting, touching, wasTouching, quiet = false) {
+// Vibration and the step sound on every surface. `surface` is "metal" for
+// metal blocks, "concrete" for everything else, or "quiet" for blocks marked
+// quiet: true in map.js (which only vibrate).
+export function contactFeedback(booting, touching, wasTouching, surface = "concrete") {
   const landed = !booting && touching && !wasTouching;
-  return { pulse: landed, sound: landed && !quiet };
+  const sound = landed && surface === "metal" ? "metal" : landed && surface !== "quiet" ? "concrete" : null;
+  return { pulse: landed, sound };
+}
+function touchesBoxes(pos, boxes, reach = 0.09) {
+  return boxes.some((b) => pos.x > b.min.x - reach && pos.x < b.max.x + reach
+    && pos.y > b.min.y - reach && pos.y < b.max.y + reach
+    && pos.z > b.min.z - reach && pos.z < b.max.z + reach);
 }
 // Is this hand resting on one of the quiet blocks?
 export function touchesQuiet(pos, quietBoxes, reach = 0.09) {
-  return quietBoxes.some((b) => pos.x > b.min.x - reach && pos.x < b.max.x + reach
-    && pos.y > b.min.y - reach && pos.y < b.max.y + reach
-    && pos.z > b.min.z - reach && pos.z < b.max.z + reach);
+  return touchesBoxes(pos, quietBoxes, reach);
+}
+// Is this hand resting on a metal block (for the metal step sounds)?
+export function touchesMetal(pos, metalBoxes, reach = 0.09) {
+  return touchesBoxes(pos, metalBoxes, reach);
 }
 // Finger curl targets [thumb, index, other] from a controller's buttons.
 // The thumb only curls while a face button (A/B or X/Y) is pressed down;

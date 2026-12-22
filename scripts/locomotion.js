@@ -34,7 +34,15 @@ function createPlayer(spawn) {
   };
 }
 function closestOnBox(p, b) {
-  return v(clamp(p.x, b.min.x, b.max.x), clamp(p.y, b.min.y, b.max.y), clamp(p.z, b.min.z, b.max.z));
+  const c = b.centre, h = b.half;
+  const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z;
+  if (b.cos === undefined)
+    return v(c.x + clamp(dx, -h.x, h.x), c.y + clamp(dy, -h.y, h.y), c.z + clamp(dz, -h.z, h.z));
+  // Work in the slab's own frame (a box turned around the X axis by pitch).
+  const cs = b.cos, sn = b.sin;
+  const lx = dx, ly = dy * cs + dz * sn, lz = -dy * sn + dz * cs;
+  const qx = clamp(lx, -h.x, h.x), qy = clamp(ly, -h.y, h.y), qz = clamp(lz, -h.z, h.z);
+  return v(c.x + qx, c.y + qy * cs - qz * sn, c.z + qy * sn + qz * cs);
 }
 function overlaps(p, r, boxes) {
   for (const b of boxes) {
@@ -47,37 +55,44 @@ function overlaps(p, r, boxes) {
 function depenetrate(p, r, boxes) {
   let pos = p;
   const normals = [];
-  for (let iter = 0;iter < 4; iter++) {
+  for (let iter = 0; iter < 4; iter++) {
     let moved = false;
     for (const b of boxes) {
-      const c = closestOnBox(pos, b);
-      const d = sub(pos, c);
-      const dist = len(d);
-      if (dist >= r)
+      const c = b.centre, h = b.half;
+      const dx = pos.x - c.x, dy = pos.y - c.y, dz = pos.z - c.z;
+      const rotated = b.cos !== undefined;
+      const cs = rotated ? b.cos : 1, sn = rotated ? b.sin : 0;
+      const lx = dx;
+      const ly = rotated ? dy * cs + dz * sn : dy;
+      const lz = rotated ? -dy * sn + dz * cs : dz;
+      const qx = clamp(lx, -h.x, h.x), qy = clamp(ly, -h.y, h.y), qz = clamp(lz, -h.z, h.z);
+      const ex = lx - qx, ey = ly - qy, ez = lz - qz;
+      const distSq = ex * ex + ey * ey + ez * ez;
+      if (distSq >= r * r)
         continue;
-      let n;
-      let push;
-      if (dist > 0.000001) {
-        n = scale(d, 1 / dist);
-        push = r - dist;
+      let nx, ny, nz, push;
+      if (distSq > 0.000001) {
+        const dist = Math.sqrt(distSq);
+        nx = ex / dist; ny = ey / dist; nz = ez / dist;
+        push = r - dist + 0.00001;
       } else {
+        // Centre is inside the box: leave through the nearest face.
         const exits = [
-          [pos.x - b.min.x, v(-1, 0, 0)],
-          [b.max.x - pos.x, v(1, 0, 0)],
-          [pos.y - b.min.y, v(0, -1, 0)],
-          [b.max.y - pos.y, v(0, 1, 0)],
-          [pos.z - b.min.z, v(0, 0, -1)],
-          [b.max.z - pos.z, v(0, 0, 1)]
+          [h.x - lx, 1, 0, 0], [lx + h.x, -1, 0, 0],
+          [h.y - ly, 0, 1, 0], [ly + h.y, 0, -1, 0],
+          [h.z - lz, 0, 0, 1], [lz + h.z, 0, 0, -1]
         ];
         let best = exits[0];
         for (const e of exits)
           if (e[0] < best[0])
             best = e;
-        n = best[1];
-        push = best[0] + r;
+        nx = best[1]; ny = best[2]; nz = best[3];
+        push = best[0] + r + 0.00001;
       }
-      pos = add(pos, scale(n, push + 0.00001));
-      normals.push(n);
+      // Turn the local normal and push back into world space.
+      const wnx = nx, wny = ny * cs - nz * sn, wnz = ny * sn + nz * cs;
+      pos = add(pos, scale(v(wnx, wny, wnz), push));
+      normals.push(v(wnx, wny, wnz));
       moved = true;
     }
     if (!moved)

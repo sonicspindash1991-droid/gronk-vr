@@ -4,6 +4,7 @@ import { clone } from "three/addons/utils/SkeletonUtils.js";
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD_FIX = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
 const GRIP_FIX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+const HEAD_MESHES = ["Head", "Nose", "Eye_L", "Eye_R", "Ear_L", "Ear_R"];
 
 // ---- Feel values you can tune ----
 // 1 = the body hangs rigidly under the head (tilts with it), 0 = body always upright.
@@ -18,8 +19,6 @@ const FOREARM_TWIST = 0.5;
 const FINGER_CURL = { index: [1.35, 1.5, 1.0], pinkie: [1.35, 1.5, 1.0] };
 // 1 = curled fingers come straight down side by side, 0 = they keep the open hand's spread.
 const FINGER_STRAIGHTEN = 1;
-// Mouth, in head units: how far below the eyes its top edge sits, its half width, and its height when wide open.
-const MOUTH_DROP = 0.048, MOUTH_HALF_WIDTH = 0.024, MOUTH_MAX_HEIGHT = 0.04;
 // Where each thumb joint points in a fist: [toward fingertips, toward thumb side, toward palm].
 const THUMB_FIST = [[0.45, 0.3, 0.85], [0.55, -0.55, 0.6], [0.3, -0.9, 0.25]];
 
@@ -92,7 +91,7 @@ export async function loadMonkey(assets) {
 export class Monkey {
   constructor(template, color) {
     this.group = new THREE.Group();
-    this.model = clone(template); // independent skeleton per player and reflection
+    this.model = clone(template); // independent skeleton and morph targets per monkey
     this.group.add(this.model);
     this.group.scale.setScalar(1.3); // uniform normalization, once, above the whole rig
     this.bones = new Map(); this.rest = new Map(); this.meshes = []; this.armStretch = new Map();
@@ -153,56 +152,13 @@ vec4 extendArm(vec4 p, float index) {
     // Distance from the eyes down to the bottom of the body, for the collision ball.
     const torso = this.meshes.find(m => m.name === "Torso");
     this.bodyBottom = torso ? eyeWorld.y - new THREE.Box3().setFromObject(torso).min.y : 0.56;
-    // Mouth: a dark shape lying on the face that opens downward with the voice.
-    // Its place is measured on the head's surface, so it is never buried inside.
-    const faceMeshes = this.meshes.filter(m => ["Head", "Nose"].includes(m.name));
-    faceMeshes.forEach(m => m.skeleton?.update());
-    const ray = new THREE.Raycaster();
-    const back = new THREE.Vector3(0, 0, -1).transformDirection(head.matrixWorld);
-    const onFace = drop => {
-      const y = this.eyeLocal.y - drop;
-      ray.set(head.localToWorld(new THREE.Vector3(0, y, this.eyeLocal.z + 0.3)), back);
-      const hit = ray.intersectObjects(faceMeshes, false)[0];
-      return hit ? head.worldToLocal(hit.point.clone()) : new THREE.Vector3(0, y, this.eyeLocal.z + 0.03);
-    };
-    const lip = onFace(MOUTH_DROP), chin = onFace(MOUTH_DROP + MOUTH_MAX_HEIGHT);
-    const down = chin.clone().sub(lip).normalize();
-    const side = new THREE.Vector3(1, 0, 0);
-    const out = side.clone().cross(down).normalize(); if (out.z < 0) out.negate();
-    this.mouthPivot = new THREE.Group();
-    this.mouthPivot.position.copy(lip);
-    this.mouthPivot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, down.clone().negate(), out));
-    this.mouth = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshBasicMaterial({ color: "#130609", depthTest: false, depthWrite: false }));
-    this.mouth.renderOrder = 5;
-    this.mouthPivot.add(this.mouth);
-    head.add(this.mouthPivot);
-    // Cut the opening out of the face itself. A moving dark oval alone was
-    // still hidden by the opaque skin in front of it.
-    this.mouthUniforms = {
-      mouthFrame: { value: new THREE.Matrix4() },
-      mouthHeight: { value: 0 },
-      mouthWidth: { value: MOUTH_HALF_WIDTH }
-    };
-    for (const mesh of faceMeshes) {
-      if (mesh.name !== "Head") continue;
-      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        material.onBeforeCompile = shader => {
-          Object.assign(shader.uniforms, this.mouthUniforms);
-          shader.vertexShader = "varying vec3 mouthWorld;\n" + shader.vertexShader;
-          shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>",
-            "#include <project_vertex>\nmouthWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-          shader.fragmentShader = "varying vec3 mouthWorld;\nuniform mat4 mouthFrame;\nuniform float mouthHeight;\nuniform float mouthWidth;\n" + shader.fragmentShader;
-          shader.fragmentShader = shader.fragmentShader.replace("#include <clipping_planes_fragment>", `
-            #include <clipping_planes_fragment>
-            if (mouthHeight > 0.0) {
-              vec3 face = (mouthFrame * vec4(mouthWorld, 1.0)).xyz;
-              vec2 oval = vec2(face.x / mouthWidth, (face.y + mouthHeight * 0.5) / (mouthHeight * 0.5));
-              if (face.z > -0.03 && dot(oval, oval) < 1.0) discard;
-            }
-          `);
-        };
-        material.customProgramCacheKey = () => "gronk-mouth-opening-v1";
-      }
+    // Mouth: use the model's own MouthOpen blend shape. Its influence is
+    // 0 (closed) to 1 (wide open), driven by the microphone loudness.
+    this.mouthMeshes = [];
+    for (const mesh of this.meshes) {
+      const index = mesh.morphTargetDictionary?.MouthOpen;
+      if (index !== undefined && mesh.morphTargetInfluences)
+        this.mouthMeshes.push({ mesh, index });
     }
     this.setMouth(0);
     // Finger motion, worked out once from the hand's own shape so both hands
@@ -250,17 +206,19 @@ vec4 extendArm(vec4 p, float index) {
       if (mat.name === "Fur_ChangeColor") mat.color.set(color);
     }
   }
-  setHeadVisible(visible) { this.headVisible = visible; }
-  // 0 = closed, 1 = wide open
+  setHeadVisible(visible) {
+    this.headVisible = visible;
+    for (const mesh of this.meshes) {
+      if (HEAD_MESHES.includes(mesh.name)) mesh.visible = visible;
+    }
+  }
+  // 0 = closed, 1 = wide open, written to the model's MouthOpen shape key.
   setMouth(open) {
     const amount = Math.max(0, Math.min(1, open));
-    const height = MOUTH_MAX_HEIGHT * (0.04 + 0.96 * amount);
-    const width = MOUTH_HALF_WIDTH * (0.75 + 0.25 * amount);
-    this.mouth.scale.set(width, height / 2, 1);
-    this.mouth.position.set(0, -height / 2, 0.002);
-    this.mouthUniforms.mouthHeight.value = amount > 0.02 ? height : 0;
-    this.mouthUniforms.mouthWidth.value = width;
-    this.mouthShown = amount > 0.02;
+    for (const { mesh, index } of this.mouthMeshes) {
+      if (mesh.morphTargetInfluences[index] !== amount)
+        mesh.morphTargetInfluences[index] = amount;
+    }
   }
   setWorldPosition(bone, position) {
     bone.position.copy(bone.parent.worldToLocal(position.clone()));
@@ -362,11 +320,9 @@ vec4 extendArm(vec4 p, float index) {
       for (const joint of thumb) joint.bone.quaternion.multiply(new THREE.Quaternion().slerp(joint.fist, curl[0]));
     }
     for (const mesh of this.meshes) {
-      if (["Head", "Nose", "Eye_L", "Eye_R", "Ear_L", "Ear_R"].includes(mesh.name)) mesh.visible = this.headVisible;
+      if (HEAD_MESHES.includes(mesh.name)) mesh.visible = this.headVisible;
     }
-    this.mouthPivot.visible = this.headVisible && this.mouthShown;
     this.group.updateMatrixWorld(true);
-    this.mouthUniforms.mouthFrame.value.copy(this.mouthPivot.matrixWorld).invert();
     for (const mesh of this.meshes) if (mesh.isSkinnedMesh) mesh.skeleton.update();
   }
 }

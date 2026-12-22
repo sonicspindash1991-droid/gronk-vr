@@ -1,9 +1,9 @@
 import * as THREE3 from "three";
 import { createPlayer, respawn, resetHands, stepPlayer } from "./locomotion.js";
-import { MAP_BOXES, QUIET_BOXES, MIRROR_X, SPAWN } from "./map.js";
+import { MAP_BOXES, QUIET_BOXES, METAL_BOXES, SPAWN } from "./map.js";
 import { Monkey, loadMonkey } from "./monkey.js";
 import { applyAtmosphere, buildWorld } from "./world.js";
-import { bootProgress, advancePlayer, contactFeedback, fingerTargets, mouthOpen, touchesQuiet } from "./rules.js";
+import { bootProgress, advancePlayer, contactFeedback, fingerTargets, mouthOpen, touchesQuiet, touchesMetal } from "./rules.js";
 import assets from "./assets.js";
 var SNAP_TURN = Math.PI / 6;
 var CURL_SPEED = 18;
@@ -27,22 +27,16 @@ async function createGame(container, options) {
   renderer.xr.setReferenceSpaceType("local-floor");
   container.appendChild(renderer.domElement);
   const scene = new THREE3.Scene;
-  const { mirrorTarget } = buildWorld(scene);
+  const { mirror } = await buildWorld(scene);
   const camera = new THREE3.PerspectiveCamera(65, container.clientWidth / Math.max(1, container.clientHeight), 0.05, 120);
   const rig = new THREE3.Group;
   rig.add(camera);
   scene.add(rig);
   const player = new Monkey(template, options.color);
-  const reflection = new Monkey(template, options.color);
   scene.add(player.group);
-  // The reflected character is drawn into a flat wall image, not placed in
-  // a second walkable room behind translucent glass.
-  const mirrorScene = new THREE3.Scene();
-  mirrorScene.background = new THREE3.Color("#68727c");
-  mirrorScene.add(new THREE3.HemisphereLight("#eef3ff", "#606060", 2), reflection.group);
-  const mirrorCamera = new THREE3.OrthographicCamera(-1.7, 1.7, 1.2, -1.2, 0.05, 30);
-  mirrorCamera.position.set(MIRROR_X + 3, 1.2, SPAWN.z);
-  mirrorCamera.lookAt(MIRROR_X - 2, 1.2, SPAWN.z);
+  // For the mirror pass the camera sits at a mirrored viewpoint behind the
+  // glass; see updateMirror in world.js. The actual player is rendered. Leave
+  // the mirror's target and camera reachable for local testing.
   // Boot intro overlay (black screen + logo)
   const introGroup = new THREE3.Group();
   const blackMat = new THREE3.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
@@ -65,10 +59,11 @@ async function createGame(container, options) {
   const bootAudio = new Audio(assets["bootup.wav"]);
   bootAudio.preload = "auto";
   const stepSounds = [new Audio(assets["concretestep1.wav"]), new Audio(assets["concretestep2.wav"])];
-  stepSounds.forEach(a => { a.preload = "auto"; a.volume = 0.7; });
+  const metalStepSounds = [new Audio(assets["metalstep1.wav"]), new Audio(assets["metalstep2.wav"])];
+  [...stepSounds, ...metalStepSounds].forEach(a => { a.preload = "auto"; a.volume = 0.7; });
   let lastHandTouch = [false, false];
-  function playStep() {
-    const s = stepSounds[Math.floor(Math.random() * stepSounds.length)];
+  function playStep(sounds) {
+    const s = sounds[Math.floor(Math.random() * sounds.length)];
     s.currentTime = 0;
     s.play().catch(() => {});
   }
@@ -114,13 +109,7 @@ async function createGame(container, options) {
     headQuat: new THREE3.Quaternion,
     hands: [null, null]
   };
-  const mirrored = {
-    headPos: new THREE3.Vector3,
-    headQuat: new THREE3.Quaternion,
-    hands: [null, null]
-  };
   const handPoses = [emptyHand(), emptyHand()];
-  const mirrorPoses = [emptyHand(), emptyHand()];
   const curls = [
     [0, 0, 0],
     [0, 0, 0]
@@ -131,27 +120,6 @@ async function createGame(container, options) {
     tmp.set(p.x, p.y, p.z).applyAxisAngle(UP2, yaw);
     return { x: tmp.x, y: tmp.y, z: tmp.z };
   };
-  function mirrorPose() {
-    mirrored.headPos.copy(pose.headPos);
-    mirrored.headPos.x = 2 * MIRROR_X - pose.headPos.x;
-    const q = pose.headQuat;
-    mirrored.headQuat.set(q.x, -q.y, -q.z, q.w);
-    for (let i = 0;i < 2; i++) {
-      const source = pose.hands[1 - i] ?? null;
-      if (!source) {
-        mirrored.hands[i] = null;
-        continue;
-      }
-      const target = mirrorPoses[i];
-      target.pos.copy(source.pos);
-      target.pos.x = 2 * MIRROR_X - source.pos.x;
-      target.quat.set(source.quat.x, -source.quat.y, -source.quat.z, source.quat.w);
-      target.curls = source.curls;
-      mirrored.hands[i] = target;
-    }
-    reflection.group.visible = pose.headPos.x > MIRROR_X && Math.abs(pose.headPos.z - SPAWN.z) < 6 && pose.headPos.x < 6;
-    reflection.setPose(pose);
-  }
   function stepVR(frame, dt) {
     const space = renderer.xr.getReferenceSpace();
     const viewer = space ? frame.getViewerPose(space) : null;
@@ -194,11 +162,15 @@ async function createGame(container, options) {
       input.hands[i] = grip ? toWorldAxes(grip.transform.position) : null;
     }
     advancePlayer(introActive, state, input, MAP_BOXES, dt, SPAWN, stepPlayer);
-    // Every surface vibrates and makes the step sound, except blocks marked quiet in map.js.
+    // Every surface vibrates; metal blocks play the metal step sounds and
+    // everything else plays the concrete ones, except blocks marked quiet in map.js.
     for (let i = 0; i < 2; i++) {
       const hand = state.hands[i];
-      const feedback = contactFeedback(introActive, hand.touching, lastHandTouch[i], touchesQuiet(hand.pos, QUIET_BOXES));
-      if (feedback.sound) playStep();
+      const surface = touchesQuiet(hand.pos, QUIET_BOXES) ? "quiet"
+        : touchesMetal(hand.pos, METAL_BOXES) ? "metal" : "concrete";
+      const feedback = contactFeedback(introActive, hand.touching, lastHandTouch[i], surface);
+      if (feedback.sound === "metal") playStep(metalStepSounds);
+      else if (feedback.sound === "concrete") playStep(stepSounds);
       if (feedback.pulse) {
         for (const source of frame.session.inputSources) {
           const index = source.handedness === "left" ? 0 : source.handedness === "right" ? 1 : -1;
@@ -305,6 +277,8 @@ async function createGame(container, options) {
     pose.hands[0] = left;
     pose.hands[1] = right;
   }
+  const mirrorViewPos = new THREE3.Vector3;
+  const mirrorViewQuat = new THREE3.Quaternion;
   renderer.setAnimationLoop((time, frame) => {
     const dt = last ? (time - last) / 1000 : 1 / 72;
     last = time;
@@ -315,23 +289,25 @@ async function createGame(container, options) {
       stepDemo(time);
     mouth = mouthOpen(mouth, micLoudness(), Math.min(dt, 0.05));
     player.setMouth(mouth);
-    reflection.setMouth(mouth);
     player.setHeadVisible(!inVR);
     player.setPose(pose);
-    mirrorPose();
-    // A fixed front-facing portrait camera keeps the flat image legible.
-    const portraitForward = new THREE3.Vector3(0, 0, -1).applyQuaternion(pose.headQuat).setY(0).normalize();
-    mirrorCamera.position.copy(pose.headPos).addScaledVector(portraitForward, 3);
-    mirrorCamera.position.y = 1.2;
-    mirrorCamera.lookAt(pose.headPos.x, 1.2, pose.headPos.z);
     updateIntro();
-    const oldTarget = renderer.getRenderTarget();
-    const xrEnabled = renderer.xr.enabled;
-    renderer.xr.enabled = false;
-    renderer.setRenderTarget(mirrorTarget);
-    renderer.render(mirrorScene, mirrorCamera);
-    renderer.setRenderTarget(oldTarget);
-    renderer.xr.enabled = xrEnabled;
+    // True planar mirror: reflect the actual viewer across the glass, render
+    // the actual room and monkey into the mirror texture, then draw the main view.
+    if (inVR) {
+      mirrorViewPos.copy(pose.headPos);
+      mirrorViewQuat.copy(pose.headQuat);
+    } else {
+      camera.updateWorldMatrix(true, false);
+      camera.getWorldPosition(mirrorViewPos);
+      camera.getWorldQuaternion(mirrorViewQuat);
+    }
+    mirror.update(mirrorViewPos, mirrorViewQuat, camera.projectionMatrix, camera.near, camera.far);
+    // In VR the head is hidden from the player's own eyes, but it must be
+    // visible in the mirror. Restore the main-view visibility before drawing.
+    player.setHeadVisible(true);
+    mirror.render(renderer, scene);
+    player.setHeadVisible(!inVR);
     renderer.render(scene, camera);
     if (!ready) {
       ready = true;
@@ -373,10 +349,11 @@ async function createGame(container, options) {
   renderer.xr.addEventListener("sessionstart", onStart);
   renderer.xr.addEventListener("sessionend", onEnd);
   if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-    window.__gronk = { state, player, reflection, startIntro, updateIntro,
+    window.__gronk = { state, player, mirror, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
-      stepVR, renderer, scene, rig, camera, mirrorScene, mirrorTarget, mirrorCamera,
+      stepVR, renderer, scene, rig, camera,
+      mirrorTarget: mirror.target, mirrorCamera: mirror.camera,
       get mouth() { return mouth; },
       setDemo(value) { demoOverride = value; },
     };
@@ -394,7 +371,6 @@ async function createGame(container, options) {
     enableMic,
     setColor(color) {
       player.setColor(color);
-      reflection.setColor(color);
     },
     dispose() {
       window.removeEventListener("resize", onResize);
@@ -406,7 +382,9 @@ async function createGame(container, options) {
       mic?.stream.getTracks().forEach((track) => track.stop());
       void mic?.context.close();
       renderer.setAnimationLoop(null);
-      mirrorTarget.dispose();
+      mirror.target.dispose();
+      mirror.material.dispose();
+      mirror.glass.geometry.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     }
