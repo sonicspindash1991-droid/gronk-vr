@@ -257,8 +257,10 @@ async function createGame(container, options) {
       return;
     }
     const angle = 0.6 + Math.sin(t * 0.25) * 0.7;
-    camera.position.set(SPAWN.x + Math.sin(angle) * 2.4, 1.0, SPAWN.z - 0.4 - Math.cos(angle) * 2.4);
-    camera.lookAt(SPAWN.x, 0.1, SPAWN.z - 0.2);
+    // The spawn bay now has the desk directly in front of the spawn point, so
+    // orbit closer and stay on the spawn side of the desk edge (z = 5.3).
+    camera.position.set(SPAWN.x + Math.sin(angle) * 1.7, 1.15, SPAWN.z + 0.1 - Math.cos(angle) * 1.7);
+    camera.lookAt(SPAWN.x, 0.3, SPAWN.z + 0.25);
     pose.headPos.set(SPAWN.x, player.bodyBottom + 0.01 + Math.sin(t * 2) * 0.008, SPAWN.z);
     pose.headQuat.setFromEuler(new THREE3.Euler(0.05, Math.sin(t * 0.8) * 0.25, Math.sin(t * 0.6) * 0.12));
     const left = handPoses[0];
