@@ -6,15 +6,16 @@
 // quiet: true = touching it vibrates but plays no step sound.
 var SPAWN = { x: 0, y: 0, z: 7 };
 var MIRROR_X = -2.6;
+var MAIN_DROP = 1.5;
 var blocks = [
-  // One floor slab under every room
-  { centre: [0, -0.5, -10], size: [24, 1, 48], material: "concrete" },
+  // Separate floors: the lobby stays at y=0; the main room is 1.5 m lower.
+  { centre: [0, -0.5, 5.5], size: [24, 1, 17], material: "concrete", id: "lobby-floor" },
 
   // ---- Spawn hall: x -8..8, z -2..12, 5 m tall ----
   { centre: [0, 2.5, 12.5], size: [18, 5, 1], material: "wall" },
   { centre: [-8.5, 2.5, 5], size: [1, 5, 14], material: "wall" },
   { centre: [8.5, 2.5, 5], size: [1, 5, 14], material: "wall" },
-  { centre: [-3.5, 2.5, -2.5], size: [11, 5, 1], material: "wall" },
+  { centre: [-3.5, 2.5, -2.5], size: [11, 5, 1], material: "wall", id: "future-glass-wall" }, // plain solid wall; replace later
   { centre: [7, 2.5, -2.5], size: [4, 5, 1], material: "wall" },
   { centre: [3.5, 3.8, -2.5], size: [3, 2.4, 1], material: "wall" }, // above the door
   { centre: [0, 5.5, 5], size: [18, 1, 16], material: "wall" }, // ceiling
@@ -117,6 +118,27 @@ crate(-8.8, -20, 1); crate(-8.8, -21.1, 1); crate(-8.8, -20.5, 0.9, 1); crate(-7
 crate(0, -22, 1.2); crate(1.2, -22.2, 0.8); crate(0.1, -22, 0.8, 1.2);
 crate(-1.5, -27.5, 1); crate(-1.4, -27.5, 0.7, 1); crate(3, -13, 0.9);
 
+// Move the whole main room, including shelves, lights and crates, down together.
+for (const block of blocks) {
+  if (block.centre[2] <= -9) block.centre[1] -= MAIN_DROP;
+}
+blocks.push({ centre: [0, -MAIN_DROP - 0.5, -21], size: [24, 1, 24], material: "concrete", id: "main-floor" });
+// Six simple broad steps through the existing doorway. No glass/drop entrance.
+for (let i = 0; i < 6; i++) {
+  const top = -(i + 1) * MAIN_DROP / 6;
+  const bottom = -MAIN_DROP - 1;
+  blocks.push({ centre: [3.5, (top + bottom) / 2, -3.5 - i], size: [3, top - bottom, 1], material: "concrete", id: `entry-step-${i}` });
+}
+// Extend corridor side walls down to the new floor, keeping their tops unchanged.
+for (const block of blocks) {
+  if (block.centre[2] === -6 && block.size[0] === 1) {
+    block.centre[1] -= MAIN_DROP / 2;
+    block.size[1] += MAIN_DROP;
+  }
+}
+// Solid backing stops players walking through the mirror panel.
+blocks.push({ centre: [MIRROR_X - 0.06, 1.2, SPAWN.z], size: [0.12, 2.4, 3.4], material: "dark", id: "mirror-backing" });
+
 var MAP_BLOCKS = blocks;
 var QUIET_BOXES = blocks.filter((b) => b.quiet === true && b.solid !== false).map(toBox);
 function toBox(b) {
@@ -127,4 +149,4 @@ function toBox(b) {
 }
 var MAP_BOXES = blocks.filter((b) => b.solid !== false).map(toBox);
 
-export { SPAWN, MIRROR_X, MAP_BLOCKS, MAP_BOXES, QUIET_BOXES };
+export { SPAWN, MIRROR_X, MAIN_DROP, MAP_BLOCKS, MAP_BOXES, QUIET_BOXES };

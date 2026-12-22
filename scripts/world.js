@@ -1,5 +1,5 @@
 import * as THREE2 from "three";
-import { MAP_BLOCKS, MIRROR_X, SPAWN } from "./map.js";
+import { MAP_BLOCKS, MIRROR_X, MAIN_DROP, SPAWN } from "./map.js";
 import assets from "./assets.js";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
 var SKY = "#0d0f14"; // the dark beyond the lights
@@ -68,8 +68,8 @@ function buildWorld(scene) {
   lamp("#eef3ff", 20, -3, 3.9, 5);
   lamp("#eef3ff", 20, 3, 3.9, 5);
   lamp("#ff2a1f", 14, -6.8, 3.2, 5);
-  lamp("#eef3ff", 24, -5, 3.9, -21);
-  lamp("#eef3ff", 24, 5, 3.9, -21);
+  lamp("#eef3ff", 24, -5, 3.9 - MAIN_DROP, -21);
+  lamp("#eef3ff", 24, 5, 3.9 - MAIN_DROP, -21);
   const load = (name, metres) => finishTexture(new THREE2.TextureLoader().load(assets[name]), metres);
   const metal = load("metal_texture.png", TILE.metal);
   const materials = new Map([
@@ -108,13 +108,11 @@ function buildWorld(scene) {
   }
   const mirror = new THREE2.Group;
   mirror.position.set(MIRROR_X, 0, SPAWN.z);
-  const glass = new THREE2.Mesh(new THREE2.PlaneGeometry(3.4, 2.4), new THREE2.MeshBasicMaterial({
-    color: "#d9f3ff",
-    transparent: true,
-    opacity: 0.2,
-    side: THREE2.DoubleSide,
-    depthWrite: false
-  }));
+  const mirrorTarget = new THREE2.WebGLRenderTarget(512, 512);
+  mirrorTarget.texture.colorSpace = THREE2.SRGBColorSpace;
+  const glass = new THREE2.Mesh(new THREE2.PlaneGeometry(3.4, 2.4), new THREE2.MeshBasicMaterial({ map: mirrorTarget.texture }));
+  glass.name = "flat-mirror-panel";
+  glass.position.x = 0.005;
   glass.rotation.y = Math.PI / 2;
   glass.position.y = 1.2;
   const frameMaterial = materials.get("dark");
@@ -128,6 +126,7 @@ function buildWorld(scene) {
   bar(0.1, 2.5, 0.1, 1.25, 1.75);
   mirror.add(glass);
   scene.add(mirror);
+  return { mirrorTarget };
 }
 
 export { SKY, applyAtmosphere, buildWorld };

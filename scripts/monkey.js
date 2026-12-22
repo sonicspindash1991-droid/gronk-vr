@@ -19,7 +19,7 @@ const FINGER_CURL = { index: [1.35, 1.5, 1.0], pinkie: [1.35, 1.5, 1.0] };
 // 1 = curled fingers come straight down side by side, 0 = they keep the open hand's spread.
 const FINGER_STRAIGHTEN = 1;
 // Mouth, in head units: how far below the eyes its top edge sits, its half width, and its height when wide open.
-const MOUTH_DROP = 0.055, MOUTH_HALF_WIDTH = 0.024, MOUTH_MAX_HEIGHT = 0.04;
+const MOUTH_DROP = 0.048, MOUTH_HALF_WIDTH = 0.024, MOUTH_MAX_HEIGHT = 0.04;
 // Where each thumb joint points in a fist: [toward fingertips, toward thumb side, toward palm].
 const THUMB_FIST = [[0.45, 0.3, 0.85], [0.55, -0.55, 0.6], [0.3, -0.9, 0.25]];
 
@@ -172,9 +172,38 @@ vec4 extendArm(vec4 p, float index) {
     this.mouthPivot = new THREE.Group();
     this.mouthPivot.position.copy(lip);
     this.mouthPivot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, down.clone().negate(), out));
-    this.mouth = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshBasicMaterial({ color: "#2a0d10" }));
+    this.mouth = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshBasicMaterial({ color: "#130609", depthTest: false, depthWrite: false }));
+    this.mouth.renderOrder = 5;
     this.mouthPivot.add(this.mouth);
     head.add(this.mouthPivot);
+    // Cut the opening out of the face itself. A moving dark oval alone was
+    // still hidden by the opaque skin in front of it.
+    this.mouthUniforms = {
+      mouthFrame: { value: new THREE.Matrix4() },
+      mouthHeight: { value: 0 },
+      mouthWidth: { value: MOUTH_HALF_WIDTH }
+    };
+    for (const mesh of faceMeshes) {
+      if (mesh.name !== "Head") continue;
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        material.onBeforeCompile = shader => {
+          Object.assign(shader.uniforms, this.mouthUniforms);
+          shader.vertexShader = "varying vec3 mouthWorld;\n" + shader.vertexShader;
+          shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>",
+            "#include <project_vertex>\nmouthWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+          shader.fragmentShader = "varying vec3 mouthWorld;\nuniform mat4 mouthFrame;\nuniform float mouthHeight;\nuniform float mouthWidth;\n" + shader.fragmentShader;
+          shader.fragmentShader = shader.fragmentShader.replace("#include <clipping_planes_fragment>", `
+            #include <clipping_planes_fragment>
+            if (mouthHeight > 0.0) {
+              vec3 face = (mouthFrame * vec4(mouthWorld, 1.0)).xyz;
+              vec2 oval = vec2(face.x / mouthWidth, (face.y + mouthHeight * 0.5) / (mouthHeight * 0.5));
+              if (face.z > -0.03 && dot(oval, oval) < 1.0) discard;
+            }
+          `);
+        };
+        material.customProgramCacheKey = () => "gronk-mouth-opening-v1";
+      }
+    }
     this.setMouth(0);
     // Finger motion, worked out once from the hand's own shape so both hands
     // match: fingers all curl around one shared axis (so they never cross),
@@ -226,8 +255,11 @@ vec4 extendArm(vec4 p, float index) {
   setMouth(open) {
     const amount = Math.max(0, Math.min(1, open));
     const height = MOUTH_MAX_HEIGHT * (0.04 + 0.96 * amount);
-    this.mouth.scale.set(MOUTH_HALF_WIDTH * (0.75 + 0.25 * amount), height / 2, 0.007);
-    this.mouth.position.set(0, -height / 2, 0);
+    const width = MOUTH_HALF_WIDTH * (0.75 + 0.25 * amount);
+    this.mouth.scale.set(width, height / 2, 1);
+    this.mouth.position.set(0, -height / 2, 0.002);
+    this.mouthUniforms.mouthHeight.value = amount > 0.02 ? height : 0;
+    this.mouthUniforms.mouthWidth.value = width;
     this.mouthShown = amount > 0.02;
   }
   setWorldPosition(bone, position) {
@@ -334,6 +366,7 @@ vec4 extendArm(vec4 p, float index) {
     }
     this.mouthPivot.visible = this.headVisible && this.mouthShown;
     this.group.updateMatrixWorld(true);
+    this.mouthUniforms.mouthFrame.value.copy(this.mouthPivot.matrixWorld).invert();
     for (const mesh of this.meshes) if (mesh.isSkinnedMesh) mesh.skeleton.update();
   }
 }

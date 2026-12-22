@@ -27,14 +27,22 @@ async function createGame(container, options) {
   renderer.xr.setReferenceSpaceType("local-floor");
   container.appendChild(renderer.domElement);
   const scene = new THREE3.Scene;
-  buildWorld(scene);
+  const { mirrorTarget } = buildWorld(scene);
   const camera = new THREE3.PerspectiveCamera(65, container.clientWidth / Math.max(1, container.clientHeight), 0.05, 120);
   const rig = new THREE3.Group;
   rig.add(camera);
   scene.add(rig);
   const player = new Monkey(template, options.color);
   const reflection = new Monkey(template, options.color);
-  scene.add(player.group, reflection.group);
+  scene.add(player.group);
+  // The reflected character is drawn into a flat wall image, not placed in
+  // a second walkable room behind translucent glass.
+  const mirrorScene = new THREE3.Scene();
+  mirrorScene.background = new THREE3.Color("#68727c");
+  mirrorScene.add(new THREE3.HemisphereLight("#eef3ff", "#606060", 2), reflection.group);
+  const mirrorCamera = new THREE3.OrthographicCamera(-1.7, 1.7, 1.2, -1.2, 0.05, 30);
+  mirrorCamera.position.set(MIRROR_X + 3, 1.2, SPAWN.z);
+  mirrorCamera.lookAt(MIRROR_X - 2, 1.2, SPAWN.z);
   // Boot intro overlay (black screen + logo)
   const introGroup = new THREE3.Group();
   const blackMat = new THREE3.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
@@ -142,7 +150,7 @@ async function createGame(container, options) {
       mirrored.hands[i] = target;
     }
     reflection.group.visible = pose.headPos.x > MIRROR_X && Math.abs(pose.headPos.z - SPAWN.z) < 6 && pose.headPos.x < 6;
-    reflection.setPose(mirrored);
+    reflection.setPose(pose);
   }
   function stepVR(frame, dt) {
     const space = renderer.xr.getReferenceSpace();
@@ -311,7 +319,19 @@ async function createGame(container, options) {
     player.setHeadVisible(!inVR);
     player.setPose(pose);
     mirrorPose();
+    // A fixed front-facing portrait camera keeps the flat image legible.
+    const portraitForward = new THREE3.Vector3(0, 0, -1).applyQuaternion(pose.headQuat).setY(0).normalize();
+    mirrorCamera.position.copy(pose.headPos).addScaledVector(portraitForward, 3);
+    mirrorCamera.position.y = 1.2;
+    mirrorCamera.lookAt(pose.headPos.x, 1.2, pose.headPos.z);
     updateIntro();
+    const oldTarget = renderer.getRenderTarget();
+    const xrEnabled = renderer.xr.enabled;
+    renderer.xr.enabled = false;
+    renderer.setRenderTarget(mirrorTarget);
+    renderer.render(mirrorScene, mirrorCamera);
+    renderer.setRenderTarget(oldTarget);
+    renderer.xr.enabled = xrEnabled;
     renderer.render(scene, camera);
     if (!ready) {
       ready = true;
@@ -356,7 +376,7 @@ async function createGame(container, options) {
     window.__gronk = { state, player, reflection, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
-      stepVR, renderer, scene, rig, camera,
+      stepVR, renderer, scene, rig, camera, mirrorScene, mirrorTarget, mirrorCamera,
       get mouth() { return mouth; },
       setDemo(value) { demoOverride = value; },
     };
@@ -386,6 +406,7 @@ async function createGame(container, options) {
       mic?.stream.getTracks().forEach((track) => track.stop());
       void mic?.context.close();
       renderer.setAnimationLoop(null);
+      mirrorTarget.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     }
