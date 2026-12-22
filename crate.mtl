@@ -1,0 +1,9 @@
+# gronk crate material
+newmtl crate_wood
+Ka 0.35 0.28 0.22
+Kd 1.000000 1.000000 1.000000
+Ks 0.050000 0.050000 0.050000
+Ns 10.0
+d 1.0
+illum 1
+map_Kd wood_texture.png
