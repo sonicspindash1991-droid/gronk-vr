@@ -1,0 +1,29 @@
+// Pure game rules: shared by the game and its tests. No rendering or browser imports.
+export function bootProgress(elapsed, duration = 3.2) {
+  const fade = Math.min(1, Math.max(0, (elapsed - duration) / 1.2));
+  return { fade, active: fade < 1 };
+}
+export function advancePlayer(booting, state, input, boxes, dt, spawn, step) {
+  if (booting) return;
+  step(state, input, boxes, dt, spawn);
+}
+// Vibration on every surface; the concrete step sound only on the floor.
+export function contactFeedback(booting, touching, wasTouching, pos) {
+  const landed = !booting && touching && !wasTouching;
+  const onConcrete = pos.y < 0.12;
+  return { pulse: landed, sound: landed && onConcrete };
+}
+// Finger curl targets [thumb, index, other] from a controller's buttons.
+// The thumb only curls while a face button (A/B or X/Y) is pressed down;
+// resting the thumb on a button does nothing.
+export function fingerTargets(buttons) {
+  const thumb = [4, 5].some((b) => buttons[b]?.pressed === true) ? 1 : 0;
+  return [thumb, buttons[0]?.value ?? 0, buttons[1]?.value ?? 0];
+}
+// Mouth opening (0 closed to 1 wide) from microphone loudness.
+export var MOUTH = { QUIET: 0.015, LOUD: 0.12, OPEN_SPEED: 30, CLOSE_SPEED: 12 };
+export function mouthOpen(current, loudness, dt) {
+  const target = Math.min(1, Math.max(0, (loudness - MOUTH.QUIET) / (MOUTH.LOUD - MOUTH.QUIET)));
+  const speed = target > current ? MOUTH.OPEN_SPEED : MOUTH.CLOSE_SPEED;
+  return current + (target - current) * Math.min(1, dt * speed);
+}
