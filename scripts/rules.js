@@ -7,11 +7,17 @@ export function advancePlayer(booting, state, input, boxes, dt, spawn, step) {
   if (booting) return;
   step(state, input, boxes, dt, spawn);
 }
-// Vibration on every surface; the concrete step sound only on the floor.
-export function contactFeedback(booting, touching, wasTouching, pos) {
+// Vibration and the step sound on every surface, except blocks marked
+// quiet: true in map.js, which only vibrate.
+export function contactFeedback(booting, touching, wasTouching, quiet = false) {
   const landed = !booting && touching && !wasTouching;
-  const onConcrete = pos.y < 0.12;
-  return { pulse: landed, sound: landed && onConcrete };
+  return { pulse: landed, sound: landed && !quiet };
+}
+// Is this hand resting on one of the quiet blocks?
+export function touchesQuiet(pos, quietBoxes, reach = 0.09) {
+  return quietBoxes.some((b) => pos.x > b.min.x - reach && pos.x < b.max.x + reach
+    && pos.y > b.min.y - reach && pos.y < b.max.y + reach
+    && pos.z > b.min.z - reach && pos.z < b.max.z + reach);
 }
 // Finger curl targets [thumb, index, other] from a controller's buttons.
 // The thumb only curls while a face button (A/B or X/Y) is pressed down;
@@ -21,7 +27,7 @@ export function fingerTargets(buttons) {
   return [thumb, buttons[0]?.value ?? 0, buttons[1]?.value ?? 0];
 }
 // Mouth opening (0 closed to 1 wide) from microphone loudness.
-export var MOUTH = { QUIET: 0.015, LOUD: 0.12, OPEN_SPEED: 30, CLOSE_SPEED: 12 };
+export var MOUTH = { QUIET: 0.015, LOUD: 0.08, OPEN_SPEED: 30, CLOSE_SPEED: 12 };
 export function mouthOpen(current, loudness, dt) {
   const target = Math.min(1, Math.max(0, (loudness - MOUTH.QUIET) / (MOUTH.LOUD - MOUTH.QUIET)));
   const speed = target > current ? MOUTH.OPEN_SPEED : MOUTH.CLOSE_SPEED;

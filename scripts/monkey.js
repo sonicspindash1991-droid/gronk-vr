@@ -16,6 +16,10 @@ const ARM_MIN_SCALE = 0.5;
 const FOREARM_TWIST = 0.5;
 // Full curl of each finger joint, in radians (knuckle, middle, tip).
 const FINGER_CURL = { index: [1.35, 1.5, 1.0], pinkie: [1.35, 1.5, 1.0] };
+// 1 = curled fingers come straight down side by side, 0 = they keep the open hand's spread.
+const FINGER_STRAIGHTEN = 1;
+// Mouth, in head units: how far below the eyes its top edge sits, its half width, and its height when wide open.
+const MOUTH_DROP = 0.055, MOUTH_HALF_WIDTH = 0.024, MOUTH_MAX_HEIGHT = 0.04;
 // Where each thumb joint points in a fist: [toward fingertips, toward thumb side, toward palm].
 const THUMB_FIST = [[0.45, 0.3, 0.85], [0.55, -0.55, 0.6], [0.3, -0.9, 0.25]];
 
@@ -149,11 +153,28 @@ vec4 extendArm(vec4 p, float index) {
     // Distance from the eyes down to the bottom of the body, for the collision ball.
     const torso = this.meshes.find(m => m.name === "Torso");
     this.bodyBottom = torso ? eyeWorld.y - new THREE.Box3().setFromObject(torso).min.y : 0.56;
-    // Mouth: a dark shape set into the face that opens with the voice.
-    this.mouth = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), new THREE.MeshBasicMaterial({ color: "#2a0d10" }));
-    this.mouth.position.set(0, 0, this.eyeLocal.z + 0.026);
-    this.mouthTop = this.eyeLocal.y - 0.033; // the mouth line drawn on the face; the jaw drops from here
-    head.add(this.mouth);
+    // Mouth: a dark shape lying on the face that opens downward with the voice.
+    // Its place is measured on the head's surface, so it is never buried inside.
+    const faceMeshes = this.meshes.filter(m => ["Head", "Nose"].includes(m.name));
+    faceMeshes.forEach(m => m.skeleton?.update());
+    const ray = new THREE.Raycaster();
+    const back = new THREE.Vector3(0, 0, -1).transformDirection(head.matrixWorld);
+    const onFace = drop => {
+      const y = this.eyeLocal.y - drop;
+      ray.set(head.localToWorld(new THREE.Vector3(0, y, this.eyeLocal.z + 0.3)), back);
+      const hit = ray.intersectObjects(faceMeshes, false)[0];
+      return hit ? head.worldToLocal(hit.point.clone()) : new THREE.Vector3(0, y, this.eyeLocal.z + 0.03);
+    };
+    const lip = onFace(MOUTH_DROP), chin = onFace(MOUTH_DROP + MOUTH_MAX_HEIGHT);
+    const down = chin.clone().sub(lip).normalize();
+    const side = new THREE.Vector3(1, 0, 0);
+    const out = side.clone().cross(down).normalize(); if (out.z < 0) out.negate();
+    this.mouthPivot = new THREE.Group();
+    this.mouthPivot.position.copy(lip);
+    this.mouthPivot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, down.clone().negate(), out));
+    this.mouth = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshBasicMaterial({ color: "#2a0d10" }));
+    this.mouthPivot.add(this.mouth);
+    head.add(this.mouthPivot);
     this.setMouth(0);
     // Finger motion, worked out once from the hand's own shape so both hands
     // match: fingers all curl around one shared axis (so they never cross),
@@ -166,12 +187,17 @@ vec4 extendArm(vec4 p, float index) {
       const thumbSide = new THREE.Vector3(0, 0, 1).applyQuaternion(handQuat);
       const palm = new THREE.Vector3(i === 0 ? 1 : -1, 0, 0).applyQuaternion(handQuat);
       const curlAxis = tips.clone().cross(palm).normalize();
+      // Each finger joint: its modelled direction, and the turn that lines
+      // it up with the other fingers so they curl straight down, not outward.
       const joints = [];
       for (const finger of ["index", "pinkie"]) for (let joint = 1; joint <= 3; joint++) {
         const bone = this.bones.get(`${finger}${joint}_${suffix}`);
         if (!bone) continue;
-        joints.push({ bone, finger: finger === "index" ? 1 : 2, angle: FINGER_CURL[finger][joint - 1],
-          axis: curlAxis.clone().applyQuaternion(worldQuat(bone).invert()).normalize() });
+        const rest = worldQuat(bone);
+        const along = new THREE.Vector3(0, 1, 0).applyQuaternion(rest);
+        const straight = along.clone().addScaledVector(curlAxis, -along.dot(curlAxis)).normalize();
+        joints.push({ bone, joint, finger: finger === "index" ? 1 : 2, angle: FINGER_CURL[finger][joint - 1], rest,
+          restInverse: rest.clone().invert(), straighten: new THREE.Quaternion().setFromUnitVectors(along, straight) });
       }
       const thumb = [];
       const applied = new THREE.Quaternion(); // rotation of the joints before this one
@@ -186,7 +212,7 @@ vec4 extendArm(vec4 p, float index) {
         thumb.push({ bone, fist: boneQuat.clone().invert().multiply(turn).multiply(boneQuat) });
         applied.multiply(turn);
       }
-      return { joints, thumb };
+      return { joints, thumb, curlAxis };
     });
     this.headVisible = true;
   }
@@ -199,9 +225,10 @@ vec4 extendArm(vec4 p, float index) {
   // 0 = closed, 1 = wide open
   setMouth(open) {
     const amount = Math.max(0, Math.min(1, open));
-    const height = 0.1 + amount * 1.1;
-    this.mouth.scale.set(1.5, height, 0.6);
-    this.mouth.position.y = this.mouthTop - 0.02 * height;
+    const height = MOUTH_MAX_HEIGHT * (0.04 + 0.96 * amount);
+    this.mouth.scale.set(MOUTH_HALF_WIDTH * (0.75 + 0.25 * amount), height / 2, 0.007);
+    this.mouth.position.set(0, -height / 2, 0);
+    this.mouthShown = amount > 0.02;
   }
   setWorldPosition(bone, position) {
     bone.position.copy(bone.parent.worldToLocal(position.clone()));
@@ -288,14 +315,24 @@ vec4 extendArm(vec4 p, float index) {
       this.setWorldPosition(hand, handPose.pos);
       this.setWorldQuaternion(hand, handQuat);
       const curl = handPose.curls.map(value => Math.max(0, Math.min(1, value ?? 0)));
-      const { joints, thumb } = this.fingers[i];
-      for (const joint of joints) joint.bone.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(joint.axis, joint.angle * curl[joint.finger]));
+      const { joints, thumb, curlAxis } = this.fingers[i];
+      let angle = 0;
+      const parentTurn = new THREE.Quaternion(); // how far the joint before this one has turned
+      for (const joint of joints) {
+        const amount = curl[joint.finger];
+        if (joint.joint === 1) { angle = 0; parentTurn.identity(); }
+        angle += joint.angle * amount;
+        const turn = new THREE.Quaternion().setFromAxisAngle(curlAxis, angle)
+          .multiply(new THREE.Quaternion().slerp(joint.straighten, amount * FINGER_STRAIGHTEN));
+        joint.bone.quaternion.multiply(joint.restInverse.clone().multiply(parentTurn.clone().invert()).multiply(turn).multiply(joint.rest));
+        parentTurn.copy(turn);
+      }
       for (const joint of thumb) joint.bone.quaternion.multiply(new THREE.Quaternion().slerp(joint.fist, curl[0]));
     }
     for (const mesh of this.meshes) {
       if (["Head", "Nose", "Eye_L", "Eye_R", "Ear_L", "Ear_R"].includes(mesh.name)) mesh.visible = this.headVisible;
     }
-    this.mouth.visible = this.headVisible;
+    this.mouthPivot.visible = this.headVisible && this.mouthShown;
     this.group.updateMatrixWorld(true);
     for (const mesh of this.meshes) if (mesh.isSkinnedMesh) mesh.skeleton.update();
   }

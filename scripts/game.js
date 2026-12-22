@@ -1,9 +1,9 @@
 import * as THREE3 from "three";
 import { createPlayer, respawn, resetHands, stepPlayer } from "./locomotion.js";
-import { MAP_BOXES, MIRROR_X, SPAWN } from "./map.js";
+import { MAP_BOXES, QUIET_BOXES, MIRROR_X, SPAWN } from "./map.js";
 import { Monkey, loadMonkey } from "./monkey.js";
 import { applyAtmosphere, buildWorld } from "./world.js";
-import { bootProgress, advancePlayer, contactFeedback, fingerTargets, mouthOpen } from "./rules.js";
+import { bootProgress, advancePlayer, contactFeedback, fingerTargets, mouthOpen, touchesQuiet } from "./rules.js";
 import assets from "./assets.js";
 var SNAP_TURN = Math.PI / 6;
 var CURL_SPEED = 18;
@@ -186,10 +186,10 @@ async function createGame(container, options) {
       input.hands[i] = grip ? toWorldAxes(grip.transform.position) : null;
     }
     advancePlayer(introActive, state, input, MAP_BOXES, dt, SPAWN, stepPlayer);
-    // Contact vibration is independent of the surface; concrete audio is not.
+    // Every surface vibrates and makes the step sound, except blocks marked quiet in map.js.
     for (let i = 0; i < 2; i++) {
       const hand = state.hands[i];
-      const feedback = contactFeedback(introActive, hand.touching, lastHandTouch[i], hand.pos);
+      const feedback = contactFeedback(introActive, hand.touching, lastHandTouch[i], touchesQuiet(hand.pos, QUIET_BOXES));
       if (feedback.sound) playStep();
       if (feedback.pulse) {
         for (const source of frame.session.inputSources) {

@@ -59,7 +59,7 @@ function blockGeometry(w, h, d) {
 function buildWorld(scene) {
   applyAtmosphere(scene);
   // Low fill light everywhere, then lamps like the ceiling panels.
-  scene.add(new THREE2.HemisphereLight("#c9d4e6", "#3a3f4a", 0.9));
+  scene.add(new THREE2.HemisphereLight("#c9d4e6", "#4a4f5a", 1.2));
   const lamp = (color, power, x, y, z) => {
     const light = new THREE2.PointLight(color, power, 0, 1.6);
     light.position.set(x, y, z);
@@ -68,14 +68,19 @@ function buildWorld(scene) {
   lamp("#eef3ff", 20, -3, 3.9, 5);
   lamp("#eef3ff", 20, 3, 3.9, 5);
   lamp("#ff2a1f", 14, -6.8, 3.2, 5);
-  lamp("#eef3ff", 110, 0, 9.5, -21);
+  lamp("#eef3ff", 24, -5, 3.9, -21);
+  lamp("#eef3ff", 24, 5, 3.9, -21);
   const load = (name, metres) => finishTexture(new THREE2.TextureLoader().load(assets[name]), metres);
   const metal = load("metal_texture.png", TILE.metal);
   const materials = new Map([
-    ["concrete", new THREE2.MeshLambertMaterial({ map: load("concrete_texture.png", TILE.concrete), color: "#9a9da3" })],
+    ["concrete", new THREE2.MeshLambertMaterial({ map: load("concrete_texture.png", TILE.concrete), color: "#c8cacf" })],
     ["wall", new THREE2.MeshLambertMaterial({ map: load("wall_texture.png", TILE.wall) })],
     ["metal", new THREE2.MeshLambertMaterial({ map: metal })],
     ["dark", new THREE2.MeshLambertMaterial({ map: metal, color: "#3a3d44" })],
+    ["pipe", new THREE2.MeshLambertMaterial({ map: metal, color: "#2f55d8" })],
+    ["yellow", new THREE2.MeshLambertMaterial({ map: metal, color: "#e0b020" })],
+    ["wood", new THREE2.MeshLambertMaterial({ map: makeTileTexture(), color: "#9a6a3a" })],
+    ["black", new THREE2.MeshLambertMaterial({ color: "#0c0d10" })],
     ["hazard", new THREE2.MeshLambertMaterial({ map: makeHazardTexture() })],
     ["light", new THREE2.MeshBasicMaterial({ color: "#ffffff", fog: false })],
     ["red", new THREE2.MeshBasicMaterial({ color: "#ff3b30" })],
