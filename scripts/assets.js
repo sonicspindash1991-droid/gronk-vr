@@ -9,6 +9,7 @@ export default {
   "concrete_texture.png": "./concrete_texture.png",
   "wall_texture.png": "./wall_texture.png",
   "metal_texture.png": "./metal_texture.png",
+  "grating_texture.png": "./grating_texture.png",
   "wood_texture.png": "./wood_texture.png",
   "gronklogo.png": "./gronklogo.png",
   "bootup.wav": "./bootup.wav",

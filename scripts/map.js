@@ -1,9 +1,10 @@
 // The facility map. Every block is a box, in metres:
 //   centre [x, y, z] / size [x, y, z] / material
-// Materials: "concrete", "wall", "plaster" (lobby walls/ceiling), "floor"
-// (lobby floor), "metal", "dark" (dark metal), "hazard", "light", "red",
-// "screen", "pipe" (blue metal), "rust", "redpaint", "wood", "yellow" (yellow
-// metal), "black", "desk" (laminate), "glass" (clear window), "sign" (lit sign).
+// Materials: "concrete" (floors), "wall", "plaster" (lobby walls/ceiling),
+// "metal", "dark" (dark metal), "hazard", "light", "red", "screen",
+// "pipe" (blue metal), "rust", "redpaint", "wood", "yellow" (yellow metal),
+// "black", "desk" (laminate), "glass" (clear window), "sign" (lit sign).
+// Custom-geometry material in world.js: "grating" (see-through bar grating).
 // Or use color: "#rrggbb" for a plain tiled block.
 // solid: false = decoration only (hands and body pass through it).
 // quiet: true = touching it vibrates but plays no step sound.
@@ -24,11 +25,12 @@ var put = (centre, size, material, solid, extra) => {
 };
 
 // ================= Spawn bay (floor y = 0, 5 m tall) =================
-// GILLA-style lobby: warm plaster walls, pale concrete floor, dark skirting,
-// square pillars on dark plinths, dropped plaster beams and a big clear-glass
-// window in the left wall looking down into a lower service bay (floor -0.85).
-// Interior: x -8..8, z -2..12. Door to the corridor: x 2..5 in the wall at z = -2.
-put([0.5, -0.5, 5], [17, 1, 16], "floor", true, { id: "lobby-floor" });
+// GILLA-style lobby: warm plaster walls, dark concrete floor, dark skirting,
+// square pillars on plinths that run up into dropped plaster beams, and a big
+// clear-glass window in the left wall looking into a tall walk-in service bay
+// behind it (floor -2.6, ceiling 4.6). Interior: x -8..8, z -2..12. Door to
+// the corridor: x 2..5 in the wall at z = -2.
+put([0.5, -0.5, 5], [17, 1, 16], "concrete", true, { id: "lobby-floor" });
 put([0, 2.5, 12.5], [18, 5, 1], "plaster");                // back wall (mirror + sign wall)
 put([-8.5, 2.075, -0.6], [1, 5.85, 2.8], "plaster");       // left wall, south of the window (z -2..0.8)
 put([-8.5, 2.075, 8.2], [1, 5.85, 7.6], "plaster");        // left wall, north of the window (z 4.4..12)
@@ -40,25 +42,41 @@ put([7, 2.5, -2.5], [4, 5, 1], "plaster");                 // door wall, right o
 put([3.5, 3.8, -2.5], [3, 2.4, 1], "plaster");             // above the door
 put([0, 5.5, 5], [18, 1, 16], "plaster", true, { id: "lobby-ceiling" });
 
-// Lower service bay behind the window (x -11.6..-8.26, z 0.8..4.4, floor -0.85,
-// ceiling 3.0). Its cool plain walls contrast with the warm lobby.
-put([-10.3, 1.75, 0.3], [2.6, 6.5, 1], "wall");            // bay cheek walls (x -11.6..-9)
-put([-10.3, 1.75, 4.9], [2.6, 6.5, 1], "wall");
-put([-12.1, 1.75, 2.6], [1, 6.5, 6.0], "wall");            // far wall (x -12.6..-11.6)
-put([-10.1, -1.35, 2.6], [4.2, 1.0, 3.6], "concrete", true, { id: "bay-floor" }); // top -0.85, x -12.2..-8
-put([-10.3, 3.2, 2.6], [2.6, 0.4, 3.6], "wall", true, { id: "bay-soffit" });      // dropped ceiling (bottom 3.0)
+// Lower service bay behind the window: a tall walk-in industrial room with a
+// high see-through grating gallery, parkour crates, storage racks and a stair
+// loop, reached from the warehouse by the service hallway further down.
+// Floor -2.6, ceiling 4.6. Interior: x -16..-8.26, z 0.8..11.6 (narrowing to
+// x -9 along the lobby wall for z 4.4..11.6). Grey walls, no decoration.
+var BAY_FLOOR = -2.6, BAY_CEIL = 4.6, DECK_Y = 0.2; // DECK_Y = top of the grating gallery
+put([-12.13, -3.1, 6.2], [7.74, 1.0, 10.8], "concrete", true, { id: "bay-floor" });   // top -2.6
+put([-12.4, 4.85, 6.2], [8.4, 0.5, 10.8], "wall", true, { id: "bay-ceiling" });       // bottom 4.6
+put([-16.2, 1.0, 6.2], [0.4, 8.2, 10.8], "wall");                                     // west wall
+put([-12.7, 1.0, 11.8], [7.4, 8.2, 0.4], "wall");                                     // north wall
+put([-14.7, 1.0, 0.6], [3.4, 8.2, 0.4], "wall");                                      // south wall, west of the door
+put([-9.5, 1.0, 0.3], [3.0, 8.2, 1.0], "wall");                                       // south wall, east of the door
+put([-8.13, -1.725, 2.6], [0.26, 1.75, 3.6], "wall");                                 // foundation under the window sill
+put([-8.5, -1.725, 8.0], [1.0, 1.75, 7.2], "wall");                                   // foundation under the lobby wall
+// Grey bay-side cladding over the lobby's plaster faces so the whole bay reads
+// as bare grey concrete: east wall north of the window, the window alcove
+// cheek and sill, and the wall strip above the glass.
+put([-9.02, 1.875, 8.0], [0.05, 5.45, 7.2], "wall", false);                           // east wall z 4.4..11.6
+put([-8.63, 1.875, 4.42], [0.74, 5.45, 0.05], "wall", false);                         // alcove north cheek (z = 4.4)
+put([-8.28, -0.375, 2.6], [0.05, 0.95, 3.6], "wall", false);                          // sill face below the glass
+put([-9.02, 3.8, 2.6], [0.05, 1.6, 3.6], "wall", false);                              // wall face above the glass
+put([-8.63, 2.99, 2.6], [0.74, 0.04, 3.6], "wall", false);                            // soffit over the window alcove
 
-// Square plaster pillars on dark plinths, tied into dropped plaster beams.
+// Square plaster pillars on dark plinths, running full height into the dropped
+// plaster beams above them.
 var pillar = (px, pz) => {
-  put([px, 2.25, pz], [0.9, 4.5, 0.9], "plaster", true, { id: "pillar" });
-  put([px, 0.225, pz], [1.04, 0.45, 1.04], "dark", true);
+  put([px, 2.5, pz], [0.9, 5.0, 0.9], "plaster", true, { id: "pillar" });
+  put([px, 0.225, pz], [1.06, 0.45, 1.06], "dark", true);
 };
 pillar(-3.4, 2.6);
 pillar(2.9, 9.1);
 pillar(-4.9, 9.1);
-put([0, 4.74, 2.6], [16, 0.52, 0.6], "plaster", false);    // full-width beam over the pillar (bottom 4.48)
-put([5.22, 4.74, 9.1], [5.56, 0.52, 0.6], "plaster", false);  // beam from the right wall to its pillar
-put([-6.22, 4.74, 9.1], [3.56, 0.52, 0.6], "plaster", false); // beam from the left wall to its pillar
+put([0, 4.72, 2.6], [16, 0.56, 1.0], "plaster", false);       // full-width beam (bottom 4.44)
+put([5.22, 4.72, 9.1], [5.56, 0.56, 1.0], "plaster", false);  // beam from the right wall into its pillar
+put([-6.22, 4.72, 9.1], [3.56, 0.56, 1.0], "plaster", false); // beam from the left wall into its pillar
 
 // Clear-glass window overlooking the lower bay: slim steel frame and pane.
 put([-8.1, 1.56, 2.6], [0.03, 2.88, 3.56], "glass", true, { quiet: true, id: "overlook-glass" });
@@ -94,7 +112,9 @@ put([-4.5, 1, -9.5], [13, 5, 1], "wall");                // front wall, left of 
 put([8, 1, -9.5], [6, 5, 1], "wall");                    // front wall, right of the door
 put([3.5, 2.3, -9.5], [3, 2.4, 1], "wall");              // above the door
 put([0, 1, -32.5], [22, 5, 1], "wall");                  // back wall
-put([-10.5, 1, -21], [1, 5, 24], "wall");                // left wall
+put([-10.5, 1, -23], [1, 5, 20], "wall");                // left wall, south of the service doorway (z -33..-13)
+put([-10.5, 1, -9.7], [1, 5, 1.4], "wall");              // left wall, north of the service doorway (z -10.4..-9)
+put([-10.5, 2.65, -11.7], [1, 1.7, 2.6], "wall");        // lintel over the service doorway (y 1.8..3.5)
 put([10.5, 1, -21], [1, 5, 24], "wall");                 // right wall
 put([0, 4, -21], [22, 1, 24], "wall", true, { id: "hall-ceiling" });
 // Skirting.
@@ -139,26 +159,57 @@ var addRamp = (opts) => {
 // Lobby (y = 0) down to the warehouse (y = -1.5) through the corridor.
 addRamp({ x: 3.5, width: 3, zHigh: -3, yHigh: 0, zLow: -9, yLow: HALL, thickness: 0.32, material: "concrete", id: "entry-ramp" });
 
+// ================= Service hallway: warehouse hall to the lower bay =================
+// A doorway in the hall's left wall (z -13..-10.4) opens into a 2 m-wide
+// hallway (x -13..-11) that climbs from the hall floor (-1.5) to a landing
+// (-0.85) and enters the bay at its south-west corner (z 0.8).
+put([-12.5, -2.0, -11.0], [1.0, 1.0, 4.0], "concrete", true, { id: "service-hallway-floor" }); // x -13..-12, z -13..-9, top -1.5
+put([-12.0, -1.35, -3.1], [2.0, 1.0, 7.8], "concrete", true, { id: "service-hallway-floor" });  // x -13..-11, z -7..0.8, top -0.85
+addRamp({ x: -12.0, width: 2.0, zHigh: -7.0, yHigh: -0.85, zLow: -10.5, yLow: HALL, thickness: 0.3, material: "concrete", id: "service-hallway-ramp" });
+// Bay entry: the hallway (floor -0.85) opens onto a landing with a concrete
+// ramp down to the bay floor (-2.6).
+put([-12.0, -1.35, 1.2], [2.0, 1.0, 0.8], "concrete", true, { id: "bay-entry-landing" }); // top -0.85
+addRamp({ x: -12.0, width: 1.8, zHigh: 1.6, yHigh: -0.85, zLow: 4.4, yLow: BAY_FLOOR, thickness: 0.3, material: "concrete", id: "bay-entry-ramp" });
+// High grating gallery (top y = 0.2): hidden metal collision boxes; the
+// see-through bar grating and steel frame are custom geometry in world.js.
+// A wide deck across the window plus a catwalk north along the lobby wall.
+put([-10.63, 0.15, 2.6], [4.74, 0.1, 3.6], "metal", true, { hidden: true, id: "bay-grating-window" });
+put([-10.0, 0.15, 6.7], [2.0, 0.1, 4.6], "metal", true, { hidden: true, id: "bay-grating-north" });
+// Upper landing along the north wall (top y = 0.2) and the stair ramp down
+// the west wall: the stairway loop from the upper gallery back to the floor.
+put([-12.5, 0.05, 10.3], [7.0, 0.3, 2.6], "concrete", true, { id: "bay-upper-landing" });
+const bayStair = addRamp({ x: -15.1, width: 1.8, zHigh: 9.0, yHigh: DECK_Y, zLow: 3.6, yLow: BAY_FLOOR, thickness: 0.28, material: "concrete", id: "bay-stair-ramp" });
+for (let k = 1; k < 12; k++) { // anti-slip tread strips on the stair ramp (visual only)
+  const a = (k / 12) * bayStair.length, sy = BAY_FLOOR - DECK_Y, sz = 3.6 - 9.0;
+  put([-15.1, DECK_Y + sy * a / bayStair.length + bayStair.ny * 0.008, 9.0 + sz * a / bayStair.length + bayStair.nz * 0.008],
+    [1.5, 0.012, 0.06], "dark", false, { pitch: bayStair.pitch });
+}
+put([-13.2, 0.15, -6.3], [0.4, 4.1, 14.2], "wall");        // hallway west wall (x -13.4..-13, z -13.4..0.8)
+put([-10.8, 0.15, -4.6], [0.4, 4.1, 8.8], "wall");         // hallway east wall, north of the hall (z -9..-0.2)
+put([-11.7, 0.15, -13.2], [3.4, 4.1, 0.4], "wall");        // hallway south end wall (z -13.4..-13)
+put([-12.2, 2.0, -6.1], [2.4, 0.4, 13.8], "wall", true, { id: "service-hallway-ceiling" }); // bottom y 1.8
+put([-12.0, 3.65, 0.6], [2.0, 2.9, 0.4], "wall", true);     // above the bay doorway (y 2.2..5.1)
+put([-12.5, DECK_Y + 0.011, 9.025], [7.0, 0.018, 0.05], "dark", false);  // upper landing edge trim
+// Hazard trim on the hall side and bay side of the two doorways.
+put([-9.98, 0.15, -13.02], [0.06, 3.3, 0.12], "dark", false);
+put([-9.98, 0.15, -10.38], [0.06, 3.3, 0.12], "dark", false);
+put([-9.98, 1.86, -11.7], [0.06, 0.12, 2.76], "hazard", false);
+put([-12.0, 1.93, 0.82], [2.02, 0.14, 0.04], "hazard", false);
+
 // ================= Spawn bay: plain desk, wall board, service-bay contents =================
 // The old industrial bay (stairs, platform, alcove, pipework) is gone: GILLA's
 // lobby is a calm plaster hall with one low, plain desk.
 
-// ---- Low, empty workstation desk directly in front of the spawn point ----
-// Plain slab top on two dark end panels and a recessed back panel. Top y = 0.52.
-var DESK_Z = 4.85, DESK_TOP = 0.52, DESK_W = 1.8, DESK_D = 0.8;
-put([0, DESK_TOP - 0.03, DESK_Z], [DESK_W, 0.06, DESK_D], "desk", true, { id: "workstation-desk" });
-for (const sx of [-0.84, 0.84])
-  put([sx, (DESK_TOP - 0.06) / 2, DESK_Z], [0.06, DESK_TOP - 0.06, DESK_D - 0.12], "dark", false);
-put([0, 0.31, DESK_Z - 0.33], [1.62, 0.3, 0.04], "dark", false); // recessed back panel
-// Hidden perimeter trim around the desk top (not drawn): blocks the player's
-// head/torso at 0.44..1.26 m from every side so you cannot walk through the
-// desk in VR or on the desktop, while hands can still reach the top from above.
-for (const [cx, cz, sx, sz] of [
-  [0, DESK_Z + DESK_D / 2 - 0.03, DESK_W, 0.06],
-  [0, DESK_Z - DESK_D / 2 + 0.03, DESK_W, 0.06],
-  [-DESK_W / 2 + 0.03, DESK_Z, 0.06, DESK_D - 0.12],
-  [DESK_W / 2 - 0.03, DESK_Z, 0.06, DESK_D - 0.12]
-]) put([cx, 0.85, cz], [sx, 0.82, sz], "desk", true, { hidden: true });
+// ---- Low, empty workstation desk against the right wall ----
+// Plain slab top on two dark end panels and a recessed back panel facing the
+// wall. Top y = 0.60, level with the player's head sphere so it blocks cleanly;
+// the solid slab is the only collision (no hidden blocks).
+// Runs along z at x 7.18..7.98, z 5.7..7.5.
+var DESK_X = 7.58, DESK_Z = 6.6, DESK_TOP = 0.6, DESK_LEN = 1.8, DESK_DEPTH = 0.8;
+put([DESK_X, DESK_TOP - 0.03, DESK_Z], [DESK_DEPTH, 0.06, DESK_LEN], "desk", true, { id: "workstation-desk" });
+for (const sz of [-0.84, 0.84])
+  put([DESK_X, (DESK_TOP - 0.06) / 2, DESK_Z + sz], [DESK_DEPTH - 0.12, DESK_TOP - 0.06, 0.06], "dark", false);
+put([DESK_X + 0.33, 0.35, DESK_Z], [0.04, 0.38, 1.62], "dark", false); // recessed back panel
 
 // ---- Framed status board on the right wall (GILLA lobby wall display) ----
 put([7.96, 2.08, 3.2], [0.08, 1.72, 3.44], "dark", false);      // frame
@@ -170,17 +221,25 @@ for (const [y, z, len] of [
   [2.3, 2.66, 1.1], [1.86, 3.76, 0.5], [2.1, 3.76, 0.5], [2.3, 3.74, 0.62]
 ]) put([7.875, y, z], [0.03, y === 1.42 ? 0.06 : 0.045, len], y === 1.42 ? "red" : "screen", false);
 
-// ---- Lower service bay seen through the left-wall window ----
-// Hazard-striped service doorway on the far wall.
-put([-11.57, -0.04, 1.55], [0.06, 1.62, 0.95], "black", false);
-put([-11.57, 0.84, 1.55], [0.06, 0.14, 1.15], "hazard", false);
-for (const z of [1.03, 2.07]) put([-11.57, -0.04, z], [0.06, 1.62, 0.1], "hazard", false);
-put([-11.55, -0.80, 1.55], [0.16, 0.1, 1.1], "dark", false);
-// Crates stacked against the far wall, seen behind the grating landing.
-crate(-10.78, 3.3, 0.62, 0, 8, -0.85);
-crate(-10.8, 3.3, 0.46, 0.62, -6, -0.85);
-crate(-10.7, 2.6, 0.56, 0, 0, -0.85);
-crate(-10.72, 2.6, 0.42, 0.56, 12, -0.85);
+// ---- Lower bay: parkour climb, racks under the grating, stair loop ----
+// Parkour route along the south wall up to the window gallery (top 0.2):
+// floor -2.6 -> crate -2.0 -> stacked crate -1.45 -> steel shelf -0.8 ->
+// crate on shelf -0.2 -> hop onto the grating. No ramp needed.
+crate(-15.15, 1.15, 0.6, 0, 6, BAY_FLOOR);                  // top -2.0
+crate(-14.5, 1.18, 0.6, 0, -9, BAY_FLOOR);                  // bottom of the stack
+crate(-14.5, 1.18, 0.55, 0.6, 12, BAY_FLOOR);               // top -1.45
+put([-13.625, -0.83, 1.3], [1.15, 0.06, 0.9], "metal", true, { id: "bay-parkour-shelf" }); // top -0.80
+put([-13.625, -1.9, 1.3], [1.15, 0.05, 0.9], "metal");                                     // lower shelf
+for (const lx of [-14.14, -13.11]) for (const lz of [0.9, 1.7])
+  put([lx, -1.7, lz], [0.06, 1.8, 0.06], "dark");
+crate(-13.35, 1.45, 0.6, 1.8, -7, BAY_FLOOR);               // crate on the shelf, top -0.20, beside gallery edge
+// Storage racks and crates under the grating gallery and the upper landing.
+bayRack(-9.85, 1.3);
+bayRack(-13.3, 10.7);
+crate(-9.15, 3.75, 0.7, 0, 14, BAY_FLOOR);
+crate(-9.15, 3.75, 0.5, 0.7, -8, BAY_FLOOR);
+crate(-10.25, 7.55, 0.62, 0, -11, BAY_FLOOR);
+crate(-10.25, 7.55, 0.48, 0.62, 7, BAY_FLOOR);
 
 // ================= Warehouse ceiling light panels =================
 var ceilingPanel = (x, z, bottom) => {
@@ -206,6 +265,17 @@ function shelf(x, z, base = 0) {
   crate(x + 0.58, z, 0.84, 0.53, -4, base);
   crate(x + 0.15, z, 0.6, 1.33, 7, base);
   crate(x - 0.88, z, 0.72, 2.13, -6, base);
+}
+// Low storage rack for the service bay: 2.2 m wide, three decks with crates,
+// short enough to stand under the grating gallery and the upper landing.
+function bayRack(x, z, base = BAY_FLOOR) {
+  for (const dx of [-1.07, 1.07]) for (const dz of [-0.33, 0.33])
+    put([x + dx, base + 0.86, z + dz], [0.06, 1.72, 0.06], "dark");
+  for (const y of [0.45, 1.05, 1.65]) put([x, base + y, z], [2.2, 0.05, 0.74], "metal");
+  crate(x - 0.62, z, 0.46, 0.475, 4, base);
+  crate(x + 0.5, z, 0.5, 0.475, -6, base);
+  crate(x + 0.1, z, 0.42, 1.075, 7, base);
+  crate(x - 0.55, z, 0.46, 1.675, -5, base);
 }
 // Warehouse: three straight racking rows on the left side, three bays each.
 for (const z of [-20.5, -26, -31.3]) for (const x of [-7.6, -4.4, -1.2]) shelf(x, z, HALL);

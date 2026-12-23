@@ -6,7 +6,7 @@ import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
 
 var SKY = "#0d0f14"; // the dark beyond the lights
 // How many metres one copy of each texture covers. Bigger = larger texture.
-var TILE = { concrete: 4, wall: 4, metal: 2, dark: 2, wood: 1 };
+var TILE = { concrete: 4, wall: 4, metal: 2, dark: 2, wood: 1, grating: 1.2 };
 
 function applyAtmosphere(scene) {
   scene.background = new THREE.Color(SKY);
@@ -80,6 +80,7 @@ async function buildWorld(scene) {
   const metal = load("metal_texture.png", TILE.metal);
   const wallTexture = load("wall_texture.png", TILE.wall);
   const concreteTexture = load("concrete_texture.png", TILE.concrete);
+  const gratingTexture = load("grating_texture.png", TILE.grating);
   const wood = new THREE.MeshLambertMaterial({
     map: load("wood_texture.png", TILE.wood),
     color: "#ffffff",
@@ -90,8 +91,11 @@ async function buildWorld(scene) {
     ["concrete", new THREE.MeshLambertMaterial({ map: concreteTexture, color: "#c8cacf" })],
     ["wall", new THREE.MeshLambertMaterial({ map: wallTexture })],
     ["plaster", new THREE.MeshLambertMaterial({ map: wallTexture, color: "#ecdfca" })],
-    ["floor", new THREE.MeshLambertMaterial({ map: wallTexture, color: "#d6c9b6", emissive: "#2b251e", emissiveIntensity: 0.4 })],
     ["metal", new THREE.MeshLambertMaterial({ map: metal })],
+    ["grating", new THREE.MeshLambertMaterial({
+      map: gratingTexture, color: "#f0f3f5", side: THREE.DoubleSide,
+      transparent: true, alphaTest: 0.3, depthWrite: true
+    })],
     ["dark", new THREE.MeshLambertMaterial({ map: metal, color: "#3a3d44" })],
     ["pipe", new THREE.MeshLambertMaterial({ map: metal, color: "#2f55d8" })],
     ["yellow", new THREE.MeshLambertMaterial({ map: metal, color: "#e0b020" })],
@@ -216,45 +220,106 @@ async function buildWorld(scene) {
   ];
   for (const [x, z, power, color] of LOBBY_PANELS) addPanel(x, z, power, color);
 
-  // Lower service bay behind the left-wall window: one panel in its dropped
-  // ceiling, a cool lamp, square wall lights, rusty pipes, a red standpipe and
-  // a steel grating landing just inside the glass.
-  addPanel(-10.25, 2.6, 0, "#ffffff", { w: 0.9, d: 0.56, ceiling: 3.0 });
-  const bayLight = new THREE.PointLight("#e4eefb", 9, 0, 1.6);
-  bayLight.position.set(-10.0, 2.35, 2.6);
-  scene.add(bayLight);
-  for (const z of [1.25, 3.35]) {
-    addBox("dark", [0.05, 0.36, 0.36], [-11.575, 1.5, z]);
-    addBox("light", [0.025, 0.26, 0.26], [-11.55, 1.5, z]);
+  // Service hallway ceiling panels: narrow cool fixtures along the hallway run.
+  for (const z of [-11.2, -6.3, -1.4])
+    addPanel(-12.0, z, 3.0, "#e8eef8", { w: 0.36, d: 1.15, ceiling: 1.8 });
+
+  // Lower service bay: tall grey room (floor -2.6, ceiling 4.6) with cool
+  // ceiling panels, wall lights, rusty wall pipes, a red standpipe and the
+  // steel frame for the high bar-grating gallery (grating_texture.png).
+  const BAY_FLOOR = -2.6, BAY_CEIL = 4.6, DECK_Y = 0.2, FR = 0.08;
+  addPanel(-13.2, 2.8, 7.5, "#dfe9f5", { w: 1.2, d: 0.7, ceiling: BAY_CEIL });
+  addPanel(-10.4, 6.7, 5.5, "#dfe9f5", { w: 1.0, d: 0.66, ceiling: BAY_CEIL });
+  addPanel(-12.5, 10.3, 6.5, "#dfe9f5", { w: 1.1, d: 0.7, ceiling: BAY_CEIL });
+  // Small lamps under the grating decks and the upper landing.
+  const addUnderLight = (x, z, power, ceiling) => {
+    addBox("dark", [0.5, 0.03, 0.5], [x, ceiling - 0.015, z]);
+    addBox("light", [0.34, 0.02, 0.34], [x, ceiling - 0.04, z]);
+    const light = new THREE.PointLight("#dfe9f5", power, 0, 1.6);
+    light.position.set(x, ceiling - 0.85, z);
+    scene.add(light);
+  };
+  addUnderLight(-10.45, 2.5, 3.5, DECK_Y - 0.10);
+  addUnderLight(-10.0, 6.6, 3.5, DECK_Y - 0.10);
+  addUnderLight(-12.5, 10.2, 3.5, -0.10);
+  // Square wall lights under the gallery and on the west wall.
+  addBox("dark", [0.42, 0.42, 0.05], [-10.9, -0.8, 0.83]);
+  addBox("light", [0.3, 0.3, 0.03], [-10.9, -0.8, 0.86]);
+  addBox("dark", [0.05, 0.42, 0.42], [-15.97, 0.2, 2.6]);
+  addBox("light", [0.03, 0.3, 0.3], [-15.94, 0.2, 2.6]);
+  for (const [x, y, z, power] of [[-10.9, -0.8, 1.35, 2.8], [-15.35, 0.2, 2.6, 3.2]]) {
+    const light = new THREE.PointLight("#dfe9f5", power, 0, 1.6);
+    light.position.set(x, y, z);
+    scene.add(light);
   }
-  for (const p of [{ y: 2.24, r: 0.2 }, { y: 2.72, r: 0.125 }]) {
-    addCyl("rust", p.r, p.r, 3.5, 12, [-11.26, p.y, 2.6], "z");
-    for (const z of [0.9, 1.75, 2.6, 3.45, 4.3]) {
-      addCyl("metal", p.r + 0.05, p.r + 0.05, 0.065, 12, [-11.26, p.y, z], "z");
-      addRing("metal", p.r + 0.012, 0.018, [-11.26, p.y, z], "z", 12);
+  // Two rusty horizontal pipes along the west wall, and a blue pipe along the
+  // north wall above the upper landing.
+  for (const p of [{ y: 2.9, r: 0.2 }, { y: 3.45, r: 0.125 }]) {
+    addCyl("rust", p.r, p.r, 10.2, 12, [-15.7, p.y, 6.1], "z");        // z 1.0..11.2
+    for (const z of [1.1, 3.6, 6.1, 8.6, 11.1]) {
+      addCyl("metal", p.r + 0.05, p.r + 0.05, 0.07, 12, [-15.7, p.y, z], "z");
+      addRing("metal", p.r + 0.012, 0.018, [-15.7, p.y, z], "z", 12);
     }
-    addBox("dark", [0.26, 0.06, 0.07], [-11.46, p.y + p.r + 0.03, 1.75]); // wall brackets
-    addBox("dark", [0.26, 0.06, 0.07], [-11.46, p.y + p.r + 0.03, 3.45]);
+    for (const z of [2.2, 6.1, 10.0])
+      addBox("dark", [0.3, 0.06, 0.07], [-15.85, p.y + p.r + 0.03, z]);
   }
-  // Red standpipe in the bay's near corner, with an elbow toward the wall.
-  addCyl("redpaint", 0.14, 0.14, 2.1, 12, [-11.24, 0.2, 4.02]);        // floor -0.85 up to 1.25
-  addCyl("redpaint", 0.14, 0.14, 0.34, 12, [-11.38, 1.25, 4.02], "x");
-  addRing("redpaint", 0.15, 0.06, [-11.24, 1.25, 4.02], "x", 12);
-  addCyl("metal", 0.19, 0.19, 0.07, 12, [-11.24, -0.79, 4.02]);
-  addCyl("metal", 0.185, 0.185, 0.06, 12, [-11.24, 0.45, 4.02]);
-  // Steel grating landing (frame, legs and open grid bars) at y = -0.46.
-  const GX0 = -10.02, GX1 = -9.08, GZ0 = 0.94, GZ1 = 4.26, GY = -0.46;
-  for (const z of [GZ0, GZ1]) addBox("dark", [GX1 - GX0, 0.07, 0.06], [(GX0 + GX1) / 2, GY - 0.035, z]);
-  for (const x of [GX0 + 0.03, GX1 - 0.03]) addBox("dark", [0.06, 0.07, GZ1 - GZ0], [x, GY - 0.035, (GZ0 + GZ1) / 2]);
-  for (const x of [GX0 + 0.1, GX1 - 0.1]) for (const z of [GZ0 + 0.14, GZ1 - 0.14])
-    addBox("dark", [0.06, 0.32, 0.06], [x, -0.69, z]);
-  for (let i = 0; i < 9; i++) {
-    const x = GX0 + 0.09 + (i * (GX1 - GX0 - 0.18)) / 8;
-    addBox("metal", [0.022, 0.03, GZ1 - GZ0], [x, GY, (GZ0 + GZ1) / 2]);
+  addCyl("pipe", 0.11, 0.11, 6.6, 12, [-12.6, 3.5, 11.4], "x");
+  for (const x of [-15.8, -13.8, -11.8, -9.4]) {
+    addCyl("metal", 0.16, 0.16, 0.07, 12, [x, 3.5, 11.4], "x");
+    addRing("metal", 0.125, 0.018, [x, 3.5, 11.4], "x", 12);
   }
-  for (let i = 0; i < 18; i++) {
-    const z = GZ0 + 0.1 + (i * (GZ1 - GZ0 - 0.2)) / 17;
-    addBox("metal", [GX1 - GX0, 0.03, 0.02], [(GX0 + GX1) / 2, GY + 0.012, z]);
+  // Red standpipe in the south-west corner, rising to the top pipe.
+  addCyl("redpaint", 0.14, 0.14, 5.5, 12, [-15.7, 0.15, 0.98]);        // floor -2.6 up to 2.9
+  addRing("redpaint", 0.16, 0.06, [-15.7, 2.9, 0.98], "x", 12);
+  addCyl("metal", 0.19, 0.19, 0.07, 12, [-15.7, -2.53, 0.98]);
+  addCyl("metal", 0.185, 0.185, 0.06, 12, [-15.7, 0.4, 0.98]);
+  // High bar-grating gallery (top y = 0.2): window deck and north catwalk.
+  // The grating planes use metre UVs, so the texture repeats every TILE.grating.
+  const addGrating = (x0, x1, z0, z1, y, faceUp) => {
+    const w = x1 - x0, d = z1 - z0;
+    const g = new THREE.PlaneGeometry(w, d);
+    const uv = g.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++)
+      uv.setXY(i, uv.getX(i) * w, uv.getY(i) * d);
+    g.rotateX(faceUp ? -Math.PI / 2 : Math.PI / 2);
+    g.translate((x0 + x1) / 2, y, (z0 + z1) / 2);
+    addPart("grating", g);
+  };
+  const addGratingDeck = (x0, x1, z0, z1, topY) => {
+    // Grating on top and bottom faces of the inner panel.
+    addGrating(x0 + FR, x1 - FR, z0 + FR, z1 - FR, topY - 0.002, true);
+    addGrating(x0 + FR, x1 - FR, z0 + FR, z1 - FR, topY - 0.098, false);
+    // Dark steel perimeter frame rails (0.10 deep).
+    for (const z of [z0 + FR / 2, z1 - FR / 2])
+      addBox("dark", [x1 - x0, 0.10, FR], [(x0 + x1) / 2, topY - 0.05, z]);
+    for (const x of [x0 + FR / 2, x1 - FR / 2])
+      addBox("dark", [FR, 0.10, z1 - z0 - FR * 2], [x, topY - 0.05, (z0 + z1) / 2]);
+    // Joists under the grating.
+    const span = x1 - x0 - FR * 2, n = Math.max(1, Math.round((z1 - z0 - FR * 2) / 0.55));
+    for (let i = 1; i < n; i++)
+      addBox("dark", [span, 0.05, 0.06], [(x0 + x1) / 2, topY - 0.075, z0 + FR + ((z1 - z0 - FR * 2) * i) / n]);
+    // Steel legs down to the bay floor.
+    const cols = x1 - x0 > 2.5 ? [x0 + 0.05, (x0 + x1) / 2, x1 - 0.05] : [x0 + 0.05, x1 - 0.05];
+    const rows = Math.max(1, Math.round((z1 - z0) / 1.4));
+    for (const x of cols) for (let i = 0; i <= rows; i++) {
+      const z = z0 + 0.08 + ((z1 - z0 - 0.16) * i) / rows;
+      addBox("dark", [0.075, topY - 0.10 - BAY_FLOOR, 0.075], [x, (topY - 0.10 + BAY_FLOOR) / 2, z]);
+    }
+  };
+  addGratingDeck(-13.0, -8.26, 0.8, 4.4, DECK_Y);   // deck across the window, over the entry landing/ramp
+  addGratingDeck(-11.0, -9.0, 4.4, 9.0, DECK_Y);    // catwalk to the upper landing
+  // Dark steel handrail on the open (east) side of the concrete stair ramp.
+  const stairPitch = Math.atan2(BAY_FLOOR - DECK_Y, -(3.6 - 9.0));
+  const railX = -14.13, railY = (BAY_FLOOR + DECK_Y) / 2 + 0.86, railZ = 6.3;
+  for (const [dy, thick] of [[0, 0.06], [-0.36, 0.035]]) {
+    const g = new THREE.BoxGeometry(0.05, thick, 5.5);
+    g.rotateX(stairPitch);
+    g.translate(railX, railY + dy, railZ);
+    addPart("dark", g);
+  }
+  for (let i = 0; i <= 5; i++) {
+    const s = 0.08 + (i / 5) * 0.84;
+    addBox("dark", [0.05, 0.86, 0.05], [railX, DECK_Y + (BAY_FLOOR - DECK_Y) * s + 0.43, 9.0 + (3.6 - 9.0) * s]);
   }
   // Merge the custom spawn-bay pieces into one mesh per material.
   for (const [mat, geoms] of bayParts) {
