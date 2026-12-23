@@ -275,20 +275,21 @@ async function buildWorld(scene) {
   addCyl("metal", 0.185, 0.185, 0.06, 12, [-15.7, 0.4, 0.98]);
   // High bar-grating gallery (top y = 0.2): window deck and north catwalk.
   // The grating planes use metre UVs, so the texture repeats every TILE.grating.
-  const addGrating = (x0, x1, z0, z1, y, faceUp) => {
+  // One plane per deck: the material is double-sided, so the same single layer
+  // of bars is seen from above and from below (no second underside layer).
+  const addGrating = (x0, x1, z0, z1, y) => {
     const w = x1 - x0, d = z1 - z0;
     const g = new THREE.PlaneGeometry(w, d);
     const uv = g.getAttribute("uv");
     for (let i = 0; i < uv.count; i++)
       uv.setXY(i, uv.getX(i) * w, uv.getY(i) * d);
-    g.rotateX(faceUp ? -Math.PI / 2 : Math.PI / 2);
+    g.rotateX(-Math.PI / 2);
     g.translate((x0 + x1) / 2, y, (z0 + z1) / 2);
     addPart("grating", g);
   };
   const addGratingDeck = (x0, x1, z0, z1, topY) => {
-    // Grating on top and bottom faces of the inner panel.
-    addGrating(x0 + FR, x1 - FR, z0 + FR, z1 - FR, topY - 0.002, true);
-    addGrating(x0 + FR, x1 - FR, z0 + FR, z1 - FR, topY - 0.098, false);
+    // Single layer of bars on the inner panel (visible from both sides).
+    addGrating(x0 + FR, x1 - FR, z0 + FR, z1 - FR, topY - 0.002);
     // Dark steel perimeter frame rails (0.10 deep).
     for (const z of [z0 + FR / 2, z1 - FR / 2])
       addBox("dark", [x1 - x0, 0.10, FR], [(x0 + x1) / 2, topY - 0.05, z]);
@@ -306,7 +307,7 @@ async function buildWorld(scene) {
       addBox("dark", [0.075, topY - 0.10 - BAY_FLOOR, 0.075], [x, (topY - 0.10 + BAY_FLOOR) / 2, z]);
     }
   };
-  addGratingDeck(-13.0, -8.26, 0.8, 4.4, DECK_Y);   // deck across the window, over the entry landing/ramp
+  addGratingDeck(-11.0, -8.26, 0.8, 4.4, DECK_Y);   // deck along the window, east of the open entry
   addGratingDeck(-11.0, -9.0, 4.4, 9.0, DECK_Y);    // catwalk to the upper landing
   // Dark steel handrail on the open (east) side of the concrete stair ramp.
   const stairPitch = Math.atan2(BAY_FLOOR - DECK_Y, -(3.6 - 9.0));

@@ -49,21 +49,27 @@ put([0, 5.5, 5], [18, 1, 16], "plaster", true, { id: "lobby-ceiling" });
 // x -9 along the lobby wall for z 4.4..11.6). Grey walls, no decoration.
 var BAY_FLOOR = -2.6, BAY_CEIL = 4.6, DECK_Y = 0.2; // DECK_Y = top of the grating gallery
 put([-12.13, -3.1, 6.2], [7.74, 1.0, 10.8], "concrete", true, { id: "bay-floor" });   // top -2.6
-put([-12.4, 4.85, 6.2], [8.4, 0.5, 10.8], "wall", true, { id: "bay-ceiling" });       // bottom 4.6
+put([-12.7, 4.85, 6.2], [7.4, 0.5, 10.8], "wall", true, { id: "bay-ceiling" });       // bottom 4.6, stops at the lobby wall face
 put([-16.2, 1.0, 6.2], [0.4, 8.2, 10.8], "wall");                                     // west wall
 put([-12.7, 1.0, 11.8], [7.4, 8.2, 0.4], "wall");                                     // north wall
-put([-14.7, 1.0, 0.6], [3.4, 8.2, 0.4], "wall");                                      // south wall, west of the door
-put([-9.5, 1.0, 0.3], [3.0, 8.2, 1.0], "wall");                                       // south wall, east of the door
+put([-14.9, 1.0, 0.61], [3.0, 8.2, 0.42], "wall");                                    // south wall, west of the door (face 2 cm proud at z = 0.82)
+put([-13.2, 3.65, 0.61], [0.4, 2.9, 0.42], "wall");                                   // door-jamb corner above the hallway wall (y 2.2..5.1)
+put([-13.2, -0.45, 0.81], [0.4, 5.3, 0.02], "wall");                                  // 2 cm proud face of that corner beside the hallway wall
+put([-10.0, 1.0, 0.3], [2.0, 8.2, 1.0], "wall");                                      // south wall, east of the door (stops at the lobby wall)
+put([-8.63, -1.975, 0.3], [0.74, 2.25, 1.0], "wall");                                 // fills under the lobby wall corner (y -3.1..-0.85)
 put([-8.13, -1.725, 2.6], [0.26, 1.75, 3.6], "wall");                                 // foundation under the window sill
 put([-8.5, -1.725, 8.0], [1.0, 1.75, 7.2], "wall");                                   // foundation under the lobby wall
 // Grey bay-side cladding over the lobby's plaster faces so the whole bay reads
 // as bare grey concrete: east wall north of the window, the window alcove
-// cheek and sill, and the wall strip above the glass.
+// cheeks and sill, the wall strip above the glass and the return at z = 0.8.
+// Each panel sits slightly proud of (or buried in) the plaster so no two faces
+// are coplanar.
 put([-9.02, 1.875, 8.0], [0.05, 5.45, 7.2], "wall", false);                           // east wall z 4.4..11.6
-put([-8.63, 1.875, 4.42], [0.74, 5.45, 0.05], "wall", false);                         // alcove north cheek (z = 4.4)
+put([-8.56, 1.875, 4.42], [0.88, 5.45, 0.05], "wall", false);                         // alcove north cheek (z = 4.4), up to the glass
+put([-8.56, 1.875, 0.795], [0.88, 5.45, 0.05], "wall", false);                        // south cheek, 2 cm proud of the plaster face at z = 0.8
 put([-8.28, -0.375, 2.6], [0.05, 0.95, 3.6], "wall", false);                          // sill face below the glass
 put([-9.02, 3.8, 2.6], [0.05, 1.6, 3.6], "wall", false);                              // wall face above the glass
-put([-8.63, 2.99, 2.6], [0.74, 0.04, 3.6], "wall", false);                            // soffit over the window alcove
+put([-8.565, 2.99, 2.6], [0.87, 0.04, 3.6], "wall", false);                           // soffit over the window alcove, up to the glass
 
 // Square plaster pillars on dark plinths, running full height into the dropped
 // plaster beams above them.
@@ -166,14 +172,16 @@ addRamp({ x: 3.5, width: 3, zHigh: -3, yHigh: 0, zLow: -9, yLow: HALL, thickness
 put([-12.5, -2.0, -11.0], [1.0, 1.0, 4.0], "concrete", true, { id: "service-hallway-floor" }); // x -13..-12, z -13..-9, top -1.5
 put([-12.0, -1.35, -3.1], [2.0, 1.0, 7.8], "concrete", true, { id: "service-hallway-floor" });  // x -13..-11, z -7..0.8, top -0.85
 addRamp({ x: -12.0, width: 2.0, zHigh: -7.0, yHigh: -0.85, zLow: -10.5, yLow: HALL, thickness: 0.3, material: "concrete", id: "service-hallway-ramp" });
-// Bay entry: the hallway (floor -0.85) opens onto a landing with a concrete
-// ramp down to the bay floor (-2.6).
+// Bay entry: the hallway (floor -0.85) opens onto an open landing (nothing
+// overhead) with a concrete ramp down beside the gallery to the bay floor
+// (-2.6).
 put([-12.0, -1.35, 1.2], [2.0, 1.0, 0.8], "concrete", true, { id: "bay-entry-landing" }); // top -0.85
 addRamp({ x: -12.0, width: 1.8, zHigh: 1.6, yHigh: -0.85, zLow: 4.4, yLow: BAY_FLOOR, thickness: 0.3, material: "concrete", id: "bay-entry-ramp" });
 // High grating gallery (top y = 0.2): hidden metal collision boxes; the
 // see-through bar grating and steel frame are custom geometry in world.js.
-// A wide deck across the window plus a catwalk north along the lobby wall.
-put([-10.63, 0.15, 2.6], [4.74, 0.1, 3.6], "metal", true, { hidden: true, id: "bay-grating-window" });
+// An L hugging the lobby wall: a deck along the window (east of the entry,
+// x -11..-8.26) plus a catwalk north along the lobby wall (x -11..-9).
+put([-9.63, 0.15, 2.6], [2.74, 0.1, 3.6], "metal", true, { hidden: true, id: "bay-grating-window" });
 put([-10.0, 0.15, 6.7], [2.0, 0.1, 4.6], "metal", true, { hidden: true, id: "bay-grating-north" });
 // Upper landing along the north wall (top y = 0.2) and the stair ramp down
 // the west wall: the stairway loop from the upper gallery back to the floor.
@@ -222,17 +230,17 @@ for (const [y, z, len] of [
 ]) put([7.875, y, z], [0.03, y === 1.42 ? 0.06 : 0.045, len], y === 1.42 ? "red" : "screen", false);
 
 // ---- Lower bay: parkour climb, racks under the grating, stair loop ----
-// Parkour route along the south wall up to the window gallery (top 0.2):
+// Parkour route beside the west edge of the north catwalk (top 0.2):
 // floor -2.6 -> crate -2.0 -> stacked crate -1.45 -> steel shelf -0.8 ->
 // crate on shelf -0.2 -> hop onto the grating. No ramp needed.
-crate(-15.15, 1.15, 0.6, 0, 6, BAY_FLOOR);                  // top -2.0
-crate(-14.5, 1.18, 0.6, 0, -9, BAY_FLOOR);                  // bottom of the stack
-crate(-14.5, 1.18, 0.55, 0.6, 12, BAY_FLOOR);               // top -1.45
-put([-13.625, -0.83, 1.3], [1.15, 0.06, 0.9], "metal", true, { id: "bay-parkour-shelf" }); // top -0.80
-put([-13.625, -1.9, 1.3], [1.15, 0.05, 0.9], "metal");                                     // lower shelf
-for (const lx of [-14.14, -13.11]) for (const lz of [0.9, 1.7])
-  put([lx, -1.7, lz], [0.06, 1.8, 0.06], "dark");
-crate(-13.35, 1.45, 0.6, 1.8, -7, BAY_FLOOR);               // crate on the shelf, top -0.20, beside gallery edge
+crate(-13.16, 5.55, 0.6, 0, 6, BAY_FLOOR);                  // top -2.0
+crate(-12.51, 5.58, 0.6, 0, -9, BAY_FLOOR);                 // bottom of the stack
+crate(-12.51, 5.58, 0.55, 0.6, 12, BAY_FLOOR);              // top -1.45
+put([-11.635, -0.83, 5.7], [1.15, 0.06, 0.9], "metal", true, { id: "bay-parkour-shelf" }); // top -0.80
+put([-11.635, -1.9, 5.7], [1.15, 0.05, 0.9], "metal");                                     // lower shelf
+for (const lx of [-12.13, -11.10]) for (const lz of [5.3, 6.1])
+  put([lx, -1.73, lz], [0.06, 1.74, 0.06], "dark");         // legs stop at the shelf underside
+crate(-11.36, 5.85, 0.6, 1.8, -7, BAY_FLOOR);               // crate on the shelf, top -0.20, beside catwalk edge
 // Storage racks and crates under the grating gallery and the upper landing.
 bayRack(-9.85, 1.3);
 bayRack(-13.3, 10.7);
@@ -269,7 +277,7 @@ function shelf(x, z, base = 0) {
 // Low storage rack for the service bay: 2.2 m wide, three decks with crates,
 // short enough to stand under the grating gallery and the upper landing.
 function bayRack(x, z, base = BAY_FLOOR) {
-  for (const dx of [-1.07, 1.07]) for (const dz of [-0.33, 0.33])
+  for (const dx of [-1.035, 1.035]) for (const dz of [-0.33, 0.33])
     put([x + dx, base + 0.86, z + dz], [0.06, 1.72, 0.06], "dark");
   for (const y of [0.45, 1.05, 1.65]) put([x, base + y, z], [2.2, 0.05, 0.74], "metal");
   crate(x - 0.62, z, 0.46, 0.475, 4, base);
