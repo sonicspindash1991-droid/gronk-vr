@@ -78,6 +78,8 @@ async function buildWorld(scene) {
 
   const load = (name, metres) => finishTexture(new THREE.TextureLoader().load(assets[name]), metres);
   const metal = load("metal_texture.png", TILE.metal);
+  const wallTexture = load("wall_texture.png", TILE.wall);
+  const concreteTexture = load("concrete_texture.png", TILE.concrete);
   const wood = new THREE.MeshLambertMaterial({
     map: load("wood_texture.png", TILE.wood),
     color: "#ffffff",
@@ -85,16 +87,23 @@ async function buildWorld(scene) {
     emissiveIntensity: 0.5
   });
   const materials = new Map([
-    ["concrete", new THREE.MeshLambertMaterial({ map: load("concrete_texture.png", TILE.concrete), color: "#c8cacf" })],
-    ["wall", new THREE.MeshLambertMaterial({ map: load("wall_texture.png", TILE.wall) })],
+    ["concrete", new THREE.MeshLambertMaterial({ map: concreteTexture, color: "#c8cacf" })],
+    ["wall", new THREE.MeshLambertMaterial({ map: wallTexture })],
+    ["plaster", new THREE.MeshLambertMaterial({ map: wallTexture, color: "#ecdfca" })],
+    ["floor", new THREE.MeshLambertMaterial({ map: wallTexture, color: "#d6c9b6", emissive: "#2b251e", emissiveIntensity: 0.4 })],
     ["metal", new THREE.MeshLambertMaterial({ map: metal })],
     ["dark", new THREE.MeshLambertMaterial({ map: metal, color: "#3a3d44" })],
     ["pipe", new THREE.MeshLambertMaterial({ map: metal, color: "#2f55d8" })],
     ["yellow", new THREE.MeshLambertMaterial({ map: metal, color: "#e0b020" })],
+    ["rust", new THREE.MeshLambertMaterial({ map: metal, color: "#7d4f3d" })],
+    ["redpaint", new THREE.MeshLambertMaterial({ map: metal, color: "#a13228" })],
     ["wood", wood],
     ["black", new THREE.MeshLambertMaterial({ color: "#0c0d10" })],
-    ["desk", new THREE.MeshLambertMaterial({ map: metal, color: "#c3c8d1" })],
-    ["glass", new THREE.MeshLambertMaterial({ color: "#0d2733", emissive: "#2e8ea8", emissiveIntensity: 0.9 })],
+    ["desk", new THREE.MeshLambertMaterial({ map: wallTexture, color: "#f2ede4", emissive: "#4b463f", emissiveIntensity: 0.4 })],
+    ["glass", new THREE.MeshLambertMaterial({
+      color: "#cfe4ec", transparent: true, opacity: 0.18, depthWrite: false,
+      emissive: "#4b6470", emissiveIntensity: 0.35
+    })],
     ["sign", new THREE.MeshLambertMaterial({ map: metal, color: "#edf1f6", emissive: "#8f9db0", emissiveIntensity: 0.55 })],
     ["hazard", new THREE.MeshLambertMaterial({ map: makeHazardTexture() })],
     ["light", new THREE.MeshBasicMaterial({ color: "#ffffff", fog: false })],
@@ -157,7 +166,7 @@ async function buildWorld(scene) {
     scene.add(crates);
   }
 
-  // ---- Spawn bay: industrial ceiling fixtures, pipe run, desk details, wall sign ----
+  // ---- Spawn bay: GILLA-style ceiling light panels and window-bay fittings ----
   const bayParts = new Map(); // material name -> geometries, merged into one mesh per material
   const addPart = (mat, geometry) => {
     if (!bayParts.has(mat)) bayParts.set(mat, []);
@@ -182,94 +191,71 @@ async function buildWorld(scene) {
     g.translate(...pos);
     addPart(mat, g);
   };
-  // High-bay ceiling fixtures: mount plate, stem, spun shade, fins, lens and wire guard.
-  const addHighBay = (x, z, power, color) => {
-    addBox("dark", [0.56, 0.05, 0.56], [x, 4.975, z]);                       // ceiling plate
-    addCyl("metal", 0.035, 0.035, 0.36, 8, [x, 4.79, z]);                    // stem
-    addCyl("dark", 0.075, 0.075, 0.07, 8, [x, 4.965, z]);                    // stem collar
-    addCyl("dark", 0.16, 0.46, 0.32, 14, [x, 4.42, z], "y", true);           // spun shade
-    addCyl("metal", 0.17, 0.17, 0.05, 12, [x, 4.6, z]);                      // top cap
-    addCyl("dark", 0.09, 0.16, 0.12, 12, [x, 4.56, z]);                      // neck
-    addRing("metal", 0.46, 0.028, [x, 4.26, z], "y", 18);                    // rolled rim
-    addRing("metal", 0.29, 0.018, [x, 4.505, z], "y", 16);                   // cooling fins
-    addRing("metal", 0.36, 0.018, [x, 4.475, z], "y", 16);
-    addCyl("metal", 0.42, 0.42, 0.04, 14, [x, 4.3, z]);                      // reflector disc
-    addCyl("light", 0.33, 0.33, 0.035, 14, [x, 4.275, z]);                   // glowing lens
-    addRing("metal", 0.34, 0.02, [x, 4.25, z], "y", 16);                     // lens bezel
-    for (const a of [0, Math.PI / 2]) {                                      // wire guard bars
-      const g = new THREE.CylinderGeometry(0.012, 0.012, 0.9, 5);
-      g.rotateZ(Math.PI / 2);
-      g.rotateY(a);
-      g.translate(x, 4.235, z);
-      addPart("dark", g);
+  // Surface-mounted rectangular light panel: thin dark rim around a glowing
+  // lens, on a shallow back plate. GILLA's lobby ceiling is lined with these.
+  const addPanel = (x, z, power, color, opts = {}) => {
+    const { w = 1.2, d = 0.76, ceiling = 5.0 } = opts;
+    const rim = 0.05, rimW = 0.05;
+    addBox("dark", [w + rim * 2, 0.03, d + rim * 2], [x, ceiling - 0.015, z]); // back plate
+    addBox("light", [w, 0.035, d], [x, ceiling - 0.06, z]);                    // lens
+    addBox("dark", [w + rim * 2, rim, rimW], [x, ceiling - 0.06, z + d / 2 + rimW / 2]);
+    addBox("dark", [w + rim * 2, rim, rimW], [x, ceiling - 0.06, z - d / 2 - rimW / 2]);
+    addBox("dark", [rimW, rim, d], [x + w / 2 + rimW / 2, ceiling - 0.06, z]);
+    addBox("dark", [rimW, rim, d], [x - w / 2 - rimW / 2, ceiling - 0.06, z]);
+    if (power > 0) {
+      const light = new THREE.PointLight(color, power, 0, 1.6);
+      light.position.set(x, ceiling - 0.7, z);
+      scene.add(light);
     }
-    addRing("dark", 0.23, 0.011, [x, 4.235, z], "y", 14);                    // wire guard ring
-    const light = new THREE.PointLight(color, power, 0, 1.6);
-    light.position.set(x, 3.95, z);
-    scene.add(light);
   };
-  // [x, z, power, colour]
-  const HIGH_BAYS = [
-    [-3.2, 1.4, 12, "#eef3ff"],
-    [2.2, 1.4, 12, "#eef3ff"],
-    [-3.0, 5.4, 14, "#f4f6ff"],
-    [2.9, 5.0, 14, "#f4f6ff"],
-    [-4.4, 10.2, 12, "#eef3ff"],
-    [0.0, 9.9, 16, "#fff2dd"],
-    [4.3, 7.2, 12, "#eef3ff"]
+  // [x, z, power, colour]: three rows of warm-white panels across the lobby.
+  const LOBBY_PANELS = [
+    [-4.6, 1.0, 9.5, "#fff1dd"], [4.6, 1.0, 9.5, "#fff1dd"],
+    [-4.6, 5.4, 9.5, "#fff1dd"], [0.0, 5.4, 11, "#fff3e2"], [4.6, 5.4, 9.5, "#fff1dd"],
+    [-4.6, 10.1, 9.5, "#fff2df"], [0.0, 10.1, 9.5, "#fff2df"], [4.6, 10.1, 9.5, "#fff2df"]
   ];
-  for (const [x, z, power, color] of HIGH_BAYS) addHighBay(x, z, power, color);
-  // Warm lamp over the control-bay console.
-  const bayLamp = new THREE.PointLight("#ffd9ad", 6, 0, 1.6);
-  bayLamp.position.set(-9.1, 2.95, 2.6);
-  scene.add(bayLamp);
+  for (const [x, z, power, color] of LOBBY_PANELS) addPanel(x, z, power, color);
 
-  // Cylindrical service pipes on ONE ceiling section only: a trapeze run along x
-  // near the door wall (z -1.6..-0.8), with evenly spaced round flanges.
-  const PIPE_X0 = -7.6, PIPE_X1 = 1.6, PIPE_LEN = PIPE_X1 - PIPE_X0, PIPE_XC = (PIPE_X0 + PIPE_X1) / 2;
-  const pipes = [
-    { z: -1.58, y: 4.52, r: 0.13, mat: "pipe" },
-    { z: -1.22, y: 4.6, r: 0.085, mat: "metal" },
-    { z: -0.9, y: 4.56, r: 0.06, mat: "yellow" }
-  ];
-  for (const p of pipes) {
-    addCyl(p.mat, p.r, p.r, PIPE_LEN, 12, [PIPE_XC, p.y, p.z], "x");
-    for (let i = 0; i < 7; i++) {                       // 7 round flanges, 1.53 m apart
-      const fx = PIPE_X0 + (PIPE_LEN * i) / 6;
-      const fm = i === 0 || i === 6 ? "metal" : p.mat;
-      addCyl(fm, p.r + 0.055, p.r + 0.055, 0.055, 12, [fx, p.y, p.z], "x");
-      addRing(fm, p.r + 0.012, 0.018, [fx, p.y, p.z], "x", 12);
+  // Lower service bay behind the left-wall window: one panel in its dropped
+  // ceiling, a cool lamp, square wall lights, rusty pipes, a red standpipe and
+  // a steel grating landing just inside the glass.
+  addPanel(-10.25, 2.6, 0, "#ffffff", { w: 0.9, d: 0.56, ceiling: 3.0 });
+  const bayLight = new THREE.PointLight("#e4eefb", 9, 0, 1.6);
+  bayLight.position.set(-10.0, 2.35, 2.6);
+  scene.add(bayLight);
+  for (const z of [1.25, 3.35]) {
+    addBox("dark", [0.05, 0.36, 0.36], [-11.575, 1.5, z]);
+    addBox("light", [0.025, 0.26, 0.26], [-11.55, 1.5, z]);
+  }
+  for (const p of [{ y: 2.24, r: 0.2 }, { y: 2.72, r: 0.125 }]) {
+    addCyl("rust", p.r, p.r, 3.5, 12, [-11.26, p.y, 2.6], "z");
+    for (const z of [0.9, 1.75, 2.6, 3.45, 4.3]) {
+      addCyl("metal", p.r + 0.05, p.r + 0.05, 0.065, 12, [-11.26, p.y, z], "z");
+      addRing("metal", p.r + 0.012, 0.018, [-11.26, p.y, z], "z", 12);
     }
+    addBox("dark", [0.26, 0.06, 0.07], [-11.46, p.y + p.r + 0.03, 1.75]); // wall brackets
+    addBox("dark", [0.26, 0.06, 0.07], [-11.46, p.y + p.r + 0.03, 3.45]);
   }
-  // Trapeze hangers between the flanges: strut channel, rods and pipe clamps.
-  for (const i of [0, 2, 4]) {
-    const hx = PIPE_X0 + (PIPE_LEN * (i + 0.5)) / 6;
-    addBox("dark", [0.07, 0.05, 1.08], [hx, 4.82, -1.24]);
-    for (const z of [-1.72, -0.76]) addCyl("metal", 0.018, 0.018, 0.155, 6, [hx, 4.9225, z]);
-    for (const p of pipes) {
-      addRing("metal", p.r + 0.022, 0.022, [hx, p.y, p.z], "x", 12);
-      const top = p.y + p.r + 0.022;
-      addCyl("metal", 0.014, 0.014, 4.8 - top, 5, [hx, (4.8 + top) / 2, p.z]);
-    }
+  // Red standpipe in the bay's near corner, with an elbow toward the wall.
+  addCyl("redpaint", 0.14, 0.14, 2.1, 12, [-11.24, 0.2, 4.02]);        // floor -0.85 up to 1.25
+  addCyl("redpaint", 0.14, 0.14, 0.34, 12, [-11.38, 1.25, 4.02], "x");
+  addRing("redpaint", 0.15, 0.06, [-11.24, 1.25, 4.02], "x", 12);
+  addCyl("metal", 0.19, 0.19, 0.07, 12, [-11.24, -0.79, 4.02]);
+  addCyl("metal", 0.185, 0.185, 0.06, 12, [-11.24, 0.45, 4.02]);
+  // Steel grating landing (frame, legs and open grid bars) at y = -0.46.
+  const GX0 = -10.02, GX1 = -9.08, GZ0 = 0.94, GZ1 = 4.26, GY = -0.46;
+  for (const z of [GZ0, GZ1]) addBox("dark", [GX1 - GX0, 0.07, 0.06], [(GX0 + GX1) / 2, GY - 0.035, z]);
+  for (const x of [GX0 + 0.03, GX1 - 0.03]) addBox("dark", [0.06, 0.07, GZ1 - GZ0], [x, GY - 0.035, (GZ0 + GZ1) / 2]);
+  for (const x of [GX0 + 0.1, GX1 - 0.1]) for (const z of [GZ0 + 0.14, GZ1 - 0.14])
+    addBox("dark", [0.06, 0.32, 0.06], [x, -0.69, z]);
+  for (let i = 0; i < 9; i++) {
+    const x = GX0 + 0.09 + (i * (GX1 - GX0 - 0.18)) / 8;
+    addBox("metal", [0.022, 0.03, GZ1 - GZ0], [x, GY, (GZ0 + GZ1) / 2]);
   }
-  // Gate valve with red handwheel on the big blue main.
-  addCyl("pipe", 0.18, 0.18, 0.24, 12, [-4.7, 4.52, -1.58], "x");
-  addCyl("metal", 0.045, 0.045, 0.24, 8, [-4.7, 4.78, -1.58]);
-  addCyl("dark", 0.03, 0.03, 0.14, 6, [-4.7, 4.94, -1.58]);
-  addRing("red", 0.13, 0.024, [-4.7, 4.99, -1.58], "y", 14);
-  for (const a of [0, Math.PI / 2]) {
-    const g = new THREE.CylinderGeometry(0.014, 0.014, 0.25, 5);
-    g.rotateZ(Math.PI / 2); g.rotateY(a); g.translate(-4.7, 4.99, -1.58);
-    addPart("red", g);
+  for (let i = 0; i < 18; i++) {
+    const z = GZ0 + 0.1 + (i * (GZ1 - GZ0 - 0.2)) / 17;
+    addBox("metal", [GX1 - GX0, 0.03, 0.02], [(GX0 + GX1) / 2, GY + 0.012, z]);
   }
-  // Drop leg at the right end of the blue main, with flanges and an end cap.
-  addCyl("pipe", 0.13, 0.13, 1.5, 12, [PIPE_X1, 3.85, -1.58]);
-  for (const y of [4.05, 3.45]) addCyl("metal", 0.185, 0.185, 0.055, 12, [PIPE_X1, y, -1.58]);
-  addCyl("metal", 0.15, 0.11, 0.08, 12, [PIPE_X1, 3.06, -1.58]);
-  // Desk cable grommet and a short cable drop toward the under-desk tray.
-  addCyl("dark", 0.05, 0.05, 0.016, 10, [0.34, 0.763, 4.55]);
-  addRing("metal", 0.06, 0.012, [0.34, 0.765, 4.55], "y", 12);
-  addCyl("dark", 0.018, 0.018, 0.2, 6, [0.34, 0.66, 4.55]);
   // Merge the custom spawn-bay pieces into one mesh per material.
   for (const [mat, geoms] of bayParts) {
     const mesh = new THREE.Mesh(mergeGeometries(geoms), materials.get(mat));

@@ -257,8 +257,8 @@ async function createGame(container, options) {
       return;
     }
     const angle = 0.6 + Math.sin(t * 0.25) * 0.7;
-    // The spawn bay now has the desk directly in front of the spawn point, so
-    // orbit closer and stay on the spawn side of the desk edge (z = 5.3).
+    // Orbit in front of the monkey, clear of the low desk (front edge z = 5.25)
+    // and the pillars, looking back toward the monkey, mirror and wall sign.
     camera.position.set(SPAWN.x + Math.sin(angle) * 1.7, 1.15, SPAWN.z + 0.1 - Math.cos(angle) * 1.7);
     camera.lookAt(SPAWN.x, 0.3, SPAWN.z + 0.25);
     pose.headPos.set(SPAWN.x, player.bodyBottom + 0.01 + Math.sin(t * 2) * 0.008, SPAWN.z);
