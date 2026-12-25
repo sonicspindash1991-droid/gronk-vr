@@ -3,7 +3,8 @@
 // Materials: "concrete" (floors), "wall", "plaster" (lobby walls/ceiling),
 // "metal", "dark" (dark metal), "hazard", "light", "red", "screen",
 // "pipe" (blue metal), "rust", "redpaint", "wood", "yellow" (yellow metal),
-// "black", "desk" (laminate), "glass" (clear window), "sign" (lit sign).
+// "black", "desk" (laminate), "glass" (clear window), "sign" (lit sign),
+// "lattice" (see-through gate mesh), "glow" (warm lantern halo), "lamp" (warm lamp glass).
 // Custom-geometry material in world.js: "grating" (see-through bar grating).
 // Or use color: "#rrggbb" for a plain tiled block.
 // solid: false = decoration only (hands and body pass through it).
@@ -11,6 +12,8 @@
 // pitch: rotation around the X axis in radians (sloped ramps and rails).
 // hidden: true = collision / step-sound surface only (not drawn as a box).
 // model: "crate" draws crate.obj (wood_texture.png) instead of a plain box.
+// metal: true = plays the metal step sound whatever the material.
+// Round things (pipes, barrels, flanges) come from the pipe() / barrel() helpers further down.
 var SPAWN = { x: 0, y: 0, z: 7 };
 var MIRROR_Z = 11.97;            // mirror glass sits 3 cm proud of the back wall (z = 12)
 var MIRROR_WIDTH = 3.4;
@@ -31,9 +34,16 @@ var put = (centre, size, material, solid, extra) => {
 // behind it (floor -2.6, ceiling 4.6). Interior: x -8..8, z -2..12. Door to
 // the corridor: x 2..5 in the wall at z = -2.
 put([0.5, -0.5, 5], [17, 1, 16], "concrete", true, { id: "lobby-floor" });
-put([0, 2.5, 12.5], [18, 5, 1], "plaster");                // back wall (mirror + sign wall)
+// Back wall (mirror + sign wall) with the shop doorway at x 4.1..6.7, sealed by a metal door (see "Shop door").
+put([-2.45, 2.5, 12.5], [13.1, 5, 1], "plaster");          // x -9..4.1
+put([7.85, 2.5, 12.5], [2.3, 5, 1], "plaster");            // x 6.7..9
+put([5.4, 4.0, 12.5], [2.6, 2.0, 1], "plaster");           // above the doorway (y 3..5)
+put([5.4, 1.5, 12.75], [2.6, 3.0, 0.5], "plaster");        // solid plug behind the metal door (z 12.5..13)
 put([-8.5, 2.075, -0.6], [1, 5.85, 2.8], "plaster");       // left wall, south of the window (z -2..0.8)
-put([-8.5, 2.075, 6.8], [1, 5.85, 4.8], "plaster");        // left wall, north of the window (z 4.4..9.2)
+put([-8.5, 2.075, 5.1], [1, 5.85, 1.4], "plaster");        // pier between the two windows (z 4.4..5.8)
+put([-8.5, 2.075, 8.8], [1, 5.85, 0.8], "plaster");        // jamb north of window B (z 8.4..9.2)
+put([-8.5, 4.0, 7.1], [1, 2.0, 2.6], "plaster");           // wall above window B (y 3..5)
+put([-8.13, -0.365, 7.1], [0.26, 0.97, 2.6], "plaster");   // low sill wall under window B (top y = 0.12)
 put([-8.5, 2.075, 11.5], [1, 5.85, 1.0], "plaster");       // left wall, north of the loop doorway (z 11..12)
 put([-8.5, 3.8, 10.1], [1, 2.4, 1.8], "plaster");          // lintel over the loop doorway (y 2.6..5)
 put([-8.5, -0.375, 10.1], [1, 0.95, 1.8], "concrete", true, { id: "loop-door-sill" }); // doorway floor, top y 0.1 (lobby 0 -> 0.1 -> landing 0.2)
@@ -67,7 +77,13 @@ put([-8.5, -1.725, 8.0], [1.0, 1.75, 7.2], "wall");                             
 // cheeks and sill, the wall strip above the glass and the return at z = 0.8.
 // Each panel sits slightly proud of (or buried in) the plaster so no two faces
 // are coplanar.
-put([-9.02, 1.875, 6.8], [0.05, 5.45, 4.8], "wall", false);                           // east wall z 4.4..9.2
+put([-9.02, 1.875, 5.1], [0.05, 5.45, 1.4], "wall", false);                           // east wall, pier (z 4.4..5.8)
+put([-9.02, 1.875, 8.8], [0.05, 5.45, 0.8], "wall", false);                           // east wall, jamb (z 8.4..9.2)
+put([-9.02, 3.8, 7.1], [0.05, 1.6, 2.6], "wall", false);                              // wall face above window B
+put([-8.56, 1.875, 5.785], [0.88, 5.45, 0.05], "wall", false);                        // window B south cheek (1 cm proud of z = 5.8)
+put([-8.56, 1.875, 8.415], [0.88, 5.45, 0.05], "wall", false);                        // window B north cheek (1 cm proud of z = 8.4)
+put([-8.28, -0.375, 7.1], [0.05, 0.95, 2.6], "wall", false);                          // sill face below window B
+put([-8.565, 2.99, 7.1], [0.87, 0.04, 2.6], "wall", false);                           // soffit over window B
 put([-9.02, 1.875, 11.3], [0.05, 5.45, 0.6], "wall", false);                          // east wall beside the loop doorway (z 11..11.6)
 put([-9.02, 3.6, 10.1], [0.05, 2.0, 1.8], "wall", false);                             // east wall over the loop doorway (y 2.6..4.6)
 put([-8.56, 1.875, 4.415], [0.88, 5.45, 0.05], "wall", false);                         // alcove north cheek (z = 4.4), up to the glass
@@ -76,25 +92,34 @@ put([-8.28, -0.375, 2.6], [0.05, 0.95, 3.6], "wall", false);                    
 put([-9.02, 3.8, 2.6], [0.05, 1.6, 3.6], "wall", false);                              // wall face above the glass
 put([-8.565, 2.99, 2.6], [0.87, 0.04, 3.6], "wall", false);                           // soffit over the window alcove, up to the glass
 
-// Square plaster pillars on dark plinths, running full height into the dropped
-// plaster beams above them.
+// Thick square piers on dark plinths (running up into the beams) and matching pilasters on the
+// right and back walls, GILLA-style: the beams cross the whole hall and land on them.
 var pillar = (px, pz) => {
-  put([px, 2.5, pz], [0.9, 5.0, 0.9], "plaster", true, { id: "pillar" });
-  put([px, 0.225, pz], [1.06, 0.45, 1.06], "dark", true);
+  put([px, 2.5, pz], [1.0, 5.0, 1.0], "plaster", true, { id: "pillar" });
+  put([px, 0.225, pz], [1.16, 0.45, 1.16], "dark", true);
 };
-pillar(-3.4, 2.6);
-pillar(2.9, 9.1);
-pillar(-4.9, 9.1);
-put([0, 4.72, 2.6], [16, 0.56, 1.0], "plaster", false);       // full-width beam (bottom 4.44)
-put([5.22, 4.72, 9.1], [5.56, 0.56, 1.0], "plaster", false);  // beam from the right wall into its pillar
-put([-6.22, 4.72, 9.1], [3.56, 0.56, 1.0], "plaster", false); // beam from the left wall into its pillar
+for (const px of [-4.4, 4.4]) for (const pz of [2.6, 9.1]) pillar(px, pz);
+for (const pz of [2.6, 9.1]) {            // pilasters on the right wall (face x = 7.55)
+  put([7.775, 2.5, pz], [0.45, 5.0, 1.0], "plaster", true, { id: "pilaster" });
+  put([7.74, 0.225, pz], [0.52, 0.45, 1.16], "dark", true);
+}
+for (const px of [-3.5, 3.5, 7.3]) {      // pilasters on the back wall (face z = 11.55)
+  put([px, 2.5, 11.775], [0.9, 5.0, 0.45], "plaster", true, { id: "pilaster" });
+  put([px, 0.225, 11.74], [1.16, 0.45, 0.52], "dark", true);
+}
+put([0, 4.72, 2.6], [16, 0.56, 1.0], "plaster", false);   // full-width beams (bottom 4.44)
+put([0, 4.72, 9.1], [16, 0.56, 1.0], "plaster", false);
 
-// Clear-glass window overlooking the lower bay: slim steel frame and pane.
-put([-8.03, 1.56, 2.6], [0.03, 2.88, 3.56], "glass", true, { quiet: true, id: "overlook-glass" }); // pane sits inside the frame depth
-put([-8.03, 0.16, 2.6], [0.16, 0.08, 3.68], "metal", false);            // sill rail
-put([-8.03, 2.96, 2.6], [0.16, 0.08, 3.68], "metal", false);            // head rail
-for (const z of [0.84, 4.36]) put([-8.03, 1.56, z], [0.16, 2.8, 0.08], "metal", false); // jambs
-put([-8.03, 1.56, 2.6], [0.16, 2.8, 0.07], "metal", false);             // centre mullion
+// Clear-glass windows overlooking the lower bay: slim steel frame and pane, set into the deep reveals.
+function overlookWindow(zc, width, mullion, id) {
+  put([-8.03, 1.56, zc], [0.03, 2.88, width - 0.04], "glass", true, { quiet: true, id }); // pane sits inside the frame depth
+  put([-8.03, 0.16, zc], [0.16, 0.08, width + 0.08], "metal", false);             // sill rail
+  put([-8.03, 2.96, zc], [0.16, 0.08, width + 0.08], "metal", false);             // head rail
+  for (const dz of [-1, 1]) put([-8.03, 1.56, zc + dz * (width / 2 - 0.04)], [0.16, 2.8, 0.08], "metal", false); // jambs
+  if (mullion) put([-8.03, 1.56, zc], [0.16, 2.8, 0.07], "metal", false);         // centre mullion
+}
+overlookWindow(2.6, 3.6, true, "overlook-glass");
+overlookWindow(7.1, 2.6, false, "overlook-glass-b");
 
 // Dark steel trim around the corridor doorway.
 put([1.96, 1.3, -1.97], [0.12, 2.6, 0.06], "dark", false);
@@ -103,12 +128,14 @@ put([3.5, 2.64, -1.97], [3.2, 0.12, 0.06], "dark", false);
 
 // Dark skirting along the lobby walls (split around the mirror, door and window).
 put([-4.925, 0.1, 11.975], [6.15, 0.2, 0.05], "dark", false);
-put([4.925, 0.1, 11.975], [6.15, 0.2, 0.05], "dark", false);
+put([2.975, 0.1, 11.975], [2.25, 0.2, 0.05], "dark", false);   // back wall, right of the mirror, stops at the shop doorway
+put([7.35, 0.1, 11.975], [1.3, 0.2, 0.05], "dark", false);
 put([7.975, 0.1, 5], [0.05, 0.2, 14], "dark", false);
 put([-3, 0.1, -1.975], [10, 0.2, 0.05], "dark", false);
 put([6.5, 0.1, -1.975], [3, 0.2, 0.05], "dark", false);
 put([-7.975, 0.1, -0.6], [0.05, 0.2, 2.8], "dark", false);
-put([-7.975, 0.1, 6.8], [0.05, 0.2, 4.8], "dark", false);
+put([-7.975, 0.1, 5.1], [0.05, 0.2, 1.4], "dark", false);
+put([-7.975, 0.1, 8.8], [0.05, 0.2, 0.8], "dark", false);
 put([-7.975, 0.1, 11.5], [0.05, 0.2, 1.0], "dark", false);
 
 // ================= Corridor (x 2..5, z -9..-3) + smooth entry ramp =================
@@ -229,15 +256,16 @@ for (const sz of [-0.84, 0.84])
   put([DESK_X, (DESK_TOP - 0.06) / 2, DESK_Z + sz], [DESK_DEPTH - 0.12, DESK_TOP - 0.06, 0.06], "dark", false);
 put([DESK_X + 0.33, 0.35, DESK_Z], [0.04, 0.38, 1.62], "dark", false); // recessed back panel
 
-// ---- Framed status board on the right wall (GILLA lobby wall display) ----
-put([7.96, 2.08, 3.2], [0.08, 1.72, 3.44], "dark", false);      // frame
-put([7.91, 2.08, 3.2], [0.04, 1.5, 3.22], "black", false);      // dark screen bed
-put([7.875, 2.66, 2.62], [0.03, 0.12, 1.16], "screen", false);  // headings
-put([7.875, 2.66, 3.76], [0.03, 0.12, 0.56], "screen", false);
+// ---- Framed status board on the right wall (GILLA lobby wall display), centred over the desk ----
+var BZ = 6.6;
+put([7.96, 2.08, BZ], [0.08, 1.72, 3.44], "dark", false);      // frame
+put([7.91, 2.08, BZ], [0.04, 1.5, 3.22], "black", false);      // dark screen bed
+put([7.875, 2.66, BZ - 0.58], [0.03, 0.12, 1.16], "screen", false);  // headings
+put([7.875, 2.66, BZ + 0.56], [0.03, 0.12, 0.56], "screen", false);
 for (const [y, z, len] of [
-  [1.42, 2.3, 0.3], [1.42, 4.1, 0.3], [1.7, 2.52, 0.86], [1.9, 2.7, 1.22], [2.1, 2.52, 0.9],
-  [2.3, 2.66, 1.1], [1.86, 3.76, 0.5], [2.1, 3.76, 0.5], [2.3, 3.74, 0.62]
-]) put([7.875, y, z], [0.03, y === 1.42 ? 0.06 : 0.045, len], y === 1.42 ? "red" : "screen", false);
+  [1.42, -0.9, 0.3], [1.42, 0.9, 0.3], [1.7, -0.68, 0.86], [1.9, -0.5, 1.22], [2.1, -0.68, 0.9],
+  [2.3, -0.54, 1.1], [1.86, 0.56, 0.5], [2.1, 0.56, 0.5], [2.3, 0.54, 0.62]
+]) put([7.875, y, BZ + z], [0.03, y === 1.42 ? 0.06 : 0.045, len], y === 1.42 ? "red" : "screen", false);
 
 // ---- Lower bay: parkour climb, racks under the grating, stair loop ----
 // Parkour route beside the west edge of the north catwalk (top 0.2):
@@ -361,35 +389,100 @@ function board(face, cx, cy, cz, w, h, seed = 1) {
     }
   }
 }
-// Little floor plan of the whole facility (north up), with a red "you are here" dot at the spawn.
-function miniMap(face, cx, cy, cz, w, h) {
-  onWall(face, cx, cy, cz, 0, 0, 0.03, w + 0.12, h + 0.12, 0.06, "dark");
-  onWall(face, cx, cy, cz, 0, 0, 0.06, w, h, 0.02, "black");
-  const S = 0.037, OX = -3, OZ = -10;
-  const line = (u0, v0, u1, v1) => onWall(face, cx, cy, cz, (u0 + u1) / 2, (v0 + v1) / 2, 0.08, Math.max(0.014, u1 - u0), Math.max(0.014, v1 - v0), 0.02, "screen");
-  for (const [x0, x1, z0, z1] of [[-8, 8, -2, 12], [2, 5, -9, -2], [-10, 10, -32, -10], [-13, -11, -13, 0.8], [-16, -9, 0.8, 11.6]]) {
-    const u0 = (x0 - OX) * S, u1 = (x1 - OX) * S, vBot = -(z1 - OZ) * S, vTop = -(z0 - OZ) * S;
-    line(u0, vTop, u1, vTop + 0.014); line(u0, vBot - 0.014, u1, vBot);
-    line(u0, vBot, u0 + 0.014, vTop); line(u1 - 0.014, vBot, u1, vTop);
+
+// ---- Round things: pipes, barrels, elbows (drawn round, collide as a chunky octagon) ----
+var AXIS_INDEX = { x: 0, y: 1, z: 2 };
+function cyl(axis, centre, length, radius, material, segments = 14) {
+  blocks.push({ centre, size: [0, 0, 0], material, solid: false, cylinder: { axis, radius, length, segments } });
+}
+function ball(centre, radius, material) {
+  blocks.push({ centre, size: [0, 0, 0], material, solid: false, sphere: { radius } });
+}
+// Collision for a round object: two crossed boxes (a plus shape; its corners stick out about 10%).
+function roundCollider(axis, c, length, r, id) {
+  const hl = r * 0.97, hs = r * 0.55;
+  const dims = (a, b) => (axis === "x" ? [length, a, b] : axis === "y" ? [a, length, b] : [a, b, length]);
+  put(c, dims(2 * hl, 2 * hs), "metal", true, { hidden: true, metal: true, id });
+  put(c, dims(2 * hs, 2 * hl), "metal", true, { hidden: true, metal: true, id });
+}
+// A pipe along axis "x" | "y" | "z". o.flanges = offsets (from the pipe's centre) of bolted flange pairs;
+// o.brackets = offsets of wall brackets, with o.wall = direction to the wall and o.wallDist = distance from the pipe centre to it.
+function pipe(axis, centre, length, radius, material = "rust", o = {}) {
+  const seg = o.segments ?? 16, k = AXIS_INDEX[axis];
+  cyl(axis, centre, length, radius, material, seg);
+  if (o.solid !== false) roundCollider(axis, centre, length, radius, o.id ?? "pipe");
+  const at = (t) => { const q = [...centre]; q[k] += t; return q; };
+  for (const t of o.flanges ?? []) {
+    cyl(axis, at(t), 0.06, radius + 0.06, "metal", seg);
+    cyl(axis, at(t + 0.1), 0.06, radius + 0.06, "metal", seg);
   }
-  onWall(face, cx, cy, cz, (0 - OX) * S, -(7 - OZ) * S, 0.08, 0.055, 0.055, 0.02, "red");
+  if (o.wall) {
+    const [dx, dy, dz] = o.wall, reach = o.wallDist - radius;
+    for (const t of o.brackets ?? []) {
+      const q = at(t), m = radius + reach / 2;
+      cyl(axis, q, 0.07, radius + 0.025, "dark", seg);
+      const size = [0.1, 0.1, 0.1];
+      size[AXIS_INDEX[dx ? "x" : dy ? "y" : "z"]] = reach;
+      put([q[0] + dx * m, q[1] + dy * m, q[2] + dz * m], size, "dark", false);
+    }
+  }
 }
-function bench(x, z, len = 2.2) {
-  put([x, 0.44, z], [len, 0.06, 0.5], "wood");
-  for (const dx of [-len / 2 + 0.2, len / 2 - 0.2]) put([x + dx, 0.205, z], [0.06, 0.41, 0.44], "dark");
+function barrel(x, z, base = 0, material = "redpaint") {
+  const r = 0.29, h = 0.9;
+  cyl("y", [x, base + h / 2, z], h, r, material);
+  for (const y of [0.18, 0.72]) cyl("y", [x, base + y, z], 0.05, r + 0.018, "dark");   // rolled hoops
+  cyl("y", [x, base + h + 0.008, z], 0.016, r - 0.04, "dark");                          // lid
+  roundCollider("y", [x, base + h / 2, z], h, r, "barrel");
 }
-function planter(x, z) {
-  put([x, 0.22, z], [0.6, 0.44, 0.6], "dark");
-  put([x, 0.8, z], [0.72, 0.72, 0.72], undefined, true, { color: "#3f7a3a" });
-  put([x + 0.1, 1.25, z - 0.05], [0.4, 0.4, 0.4], undefined, false, { color: "#4c8c44" });
+
+// ---- Block letters (5x5 pixel font): text(face, x, y, z, "WORDS", pixelSize, material) ----
+var GLYPHS = {
+  A: [".XXX.", "X...X", "XXXXX", "X...X", "X...X"], C: [".XXXX", "X....", "X....", "X....", ".XXXX"],
+  D: ["XXXX.", "X...X", "X...X", "X...X", "XXXX."], E: ["XXXXX", "X....", "XXXX.", "X....", "XXXXX"],
+  G: [".XXXX", "X....", "X..XX", "X...X", ".XXXX"], H: ["X...X", "X...X", "XXXXX", "X...X", "X...X"],
+  I: ["XXXXX", "..X..", "..X..", "..X..", "XXXXX"], M: ["X...X", "XX.XX", "X.X.X", "X...X", "X...X"],
+  N: ["X...X", "XX..X", "X.X.X", "X..XX", "X...X"], O: [".XXX.", "X...X", "X...X", "X...X", ".XXX."],
+  P: ["XXXX.", "X...X", "XXXX.", "X....", "X...."], R: ["XXXX.", "X...X", "XXXX.", "X..X.", "X...X"],
+  S: [".XXXX", "X....", ".XXX.", "....X", "XXXX."], T: ["XXXXX", "..X..", "..X..", "..X..", "..X.."],
+  W: ["X...X", "X...X", "X.X.X", "XX.XX", "X...X"]
+};
+// (cx, cy, cz) = centre of the text on the wall plane; face = which way the wall faces ("+z", "-z", "+x", "-x").
+function text(face, cx, cy, cz, str, px, material, depth = 0.02) {
+  const cols = str.length * 6 - 1, uSign = { "+z": 1, "-z": -1, "+x": -1, "-x": 1 }[face];
+  const lit = (c, r) => c % 6 < 5 && GLYPHS[str[Math.floor(c / 6)]]?.[r][c % 6] === "X";
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (!lit(c, r)) continue;
+      let e = c;
+      while (e + 1 < cols && lit(e + 1, r)) e++;
+      onWall(face, cx, cy, cz, uSign * ((c + e) / 2 - (cols - 1) / 2) * px, (2 - r) * px, depth / 2, (e - c + 1) * px, px, depth, material);
+      c = e;
+    }
+  }
 }
-function vendingMachine(z) { // against the left wall of the lobby, facing +x
-  put([-7.55, 0.95, z], [0.9, 1.9, 1.0], "redpaint");
-  onWall("+x", -7.1, 0.95, z, 0, 0.12, 0.012, 0.8, 1.2, 0.024, "black");
-  for (const [v, mat] of [[0.45, "yellow"], [0.12, "screen"], [-0.2, "yellow"]])
-    for (const du of [-0.27, 0, 0.27]) onWall("+x", -7.1, 0.95, z, du, v + 0.12, 0.04, 0.2, 0.12, 0.02, mat);
-  onWall("+x", -7.1, 0.95, z, 0, 0.82, 0.012, 0.8, 0.16, 0.024, "light");
-  onWall("+x", -7.1, 0.95, z, 0, -0.68, 0.012, 0.55, 0.2, 0.024, "black");
+// A wall lantern with a warm halo, like the ones beside GILLA's hallway door. cy = centre height.
+function lantern(face, cx, cy, cz) {
+  onWall(face, cx, cy, cz, 0, 0, 0.012, 1.5, 1.5, 0.004, "glow");        // halo on the wall
+  onWall(face, cx, cy, cz, 0, 0, 0.03, 0.2, 0.42, 0.06, "dark");         // back plate
+  onWall(face, cx, cy, cz, 0, 0, 0.11, 0.15, 0.28, 0.1, "lamp");         // glowing body
+  for (const du of [-0.085, 0.085]) onWall(face, cx, cy, cz, du, 0, 0.11, 0.025, 0.3, 0.12, "dark"); // frame posts
+  onWall(face, cx, cy, cz, 0, 0.165, 0.11, 0.22, 0.04, 0.16, "dark");    // cap
+  onWall(face, cx, cy, cz, 0, -0.165, 0.11, 0.2, 0.03, 0.14, "dark");    // base
+}
+// A closed lattice gate in a shallow steel frame on a wall that faces -z (z of the wall face = zw), standing on y0.
+function latticeGate(xc, zw, y0) {
+  const h = 2.2;
+  for (const sx of [-1, 1]) put([xc + sx * 1.125, y0 + h / 2, zw - 0.15], [0.25, h, 0.3], "wall");   // jambs
+  put([xc, y0 + h + 0.125, zw - 0.15], [2.5, 0.25, 0.3], "wall");                                    // header
+  put([xc, y0 + h + 0.125, zw - 0.31], [2.5, 0.22, 0.02], "hazard", false);                          // hazard band on the header
+  put([xc, y0 + h / 2, zw - 0.005], [2.0, h, 0.02], "black", false);                                 // dark room behind
+  put([xc, y0 + 0.4, zw - 0.2], [2.0, 0.8, 0.05], "rust");                                           // solid lower panel
+  put([xc, y0 + 0.1, zw - 0.235], [2.0, 0.2, 0.02], "hazard", false);                                // hazard band on it
+  put([xc, y0 + 1.5, zw - 0.2], [2.0, 1.4, 0.04], "lattice");                                        // the gate mesh
+  put([xc, y0 + h - 0.04, zw - 0.2], [2.0, 0.08, 0.07], "dark", false);                              // top rail
+  put([xc, y0 + h - 0.015, zw - 0.17], [1.4, 0.03, 0.25], "light", false);                           // lamp inside
+  put([xc + 1.4, y0 + 1.1, zw - 0.01], [0.14, 0.2, 0.02], "dark", false);                            // button plate
+  put([xc + 1.4, y0 + 1.12, zw - 0.025], [0.07, 0.07, 0.02], "screen", false);                       // green button
 }
 // Rail along a ramp: r is what addRamp returned.
 function rampRail(r, x, zHigh, yHigh, zLow, yLow, h = 1.0) {
@@ -441,26 +534,40 @@ function forklift(x, z) { // forks point toward -z
 }
 
 // ---------------- Lobby ----------------
-// Spawn pad: a dark mat with a yellow border so the start point reads clearly.
-put([SPAWN.x, 0.004, SPAWN.z], [2.44, 0.008, 2.44], "black", false);
-for (const s of [-1, 1]) {
-  put([SPAWN.x + s * 1.27, 0.006, SPAWN.z], [0.06, 0.012, 2.6], "yellow", false);
-  put([SPAWN.x, 0.006, SPAWN.z + s * 1.27], [2.48, 0.012, 0.06], "yellow", false);
-}
-// Walk lane into the corridor door.
-for (const x of [2.0, 5.0]) put([x, 0.006, 0.2], [0.07, 0.012, 3.4], "yellow", false);
+// Hallway portal: hazard threshold and a warm lantern each side of the door.
 put([3.5, 0.008, -1.7], [3, 0.016, 0.3], "hazard", false);
-// Waiting area under the floor-plan board, left of the door.
-bench(-6.5, -1.5); bench(-3.7, -1.5);
-miniMap("+z", -5.1, 1.85, -2.0, 1.3, 1.95);
-board("+z", -2.5, 1.75, -2.0, 1.7, 1.2, 3);
-vendingMachine(-1.0);
-// Notice boards flanking the mirror, and one on the right wall.
-board("-z", -5.4, 1.7, 12.0, 1.9, 1.2, 11);
-board("-z", 5.4, 1.7, 12.0, 1.9, 1.2, 12);
-board("-x", 8.0, 1.75, 9.8, 2.0, 1.2, 5);
-planter(-7.35, 11.55); planter(7.4, 11.4); planter(7.4, -1.4);
-for (const [x, z, face] of [[-3.4, 3.05, "+z"], [2.9, 8.65, "-z"]]) {
+for (const x of [1.4, 5.6]) lantern("+z", x, 1.95, -2.0);
+// Shop door (behind spawn): the doorway is closed with a metal door and a work-in-progress sign.
+{
+  const cx = 5.4;
+  put([4.16, 1.5, 12.4], [0.12, 3.0, 0.2], "dark");                                // steel frame in the reveal
+  put([6.64, 1.5, 12.4], [0.12, 3.0, 0.2], "dark");
+  put([cx, 2.94, 12.4], [2.6, 0.12, 0.2], "dark");
+  put([cx, 1.44, 12.42], [2.36, 2.88, 0.12], "metal", true, { id: "shop-door" });  // the door leaf (front face z = 12.36)
+  for (const y of [0.75, 1.45, 2.4]) put([cx, y, 12.345], [2.28, 0.08, 0.03], "dark", false);   // ribs
+  put([cx, 0.2, 12.345], [2.36, 0.3, 0.03], "hazard", false);                      // hazard band along the bottom
+  put([cx, 1.0, 12.31], [1.6, 0.06, 0.06], "dark", false);                         // push bar
+  for (const dx of [-0.7, 0.7]) put([cx + dx, 1.0, 12.335], [0.04, 0.04, 0.05], "dark", false);
+  put([cx, 1.75, 12.335], [1.5, 1.1, 0.05], "yellow", false);                      // the sign plate (front face z = 12.31)
+  text("-z", cx, 2.0, 12.31, "WIP", 0.075, "black", 0.016);
+  text("-z", cx, 1.62, 12.31, "COMING", 0.03, "black", 0.016);
+  text("-z", cx, 1.4, 12.31, "SOON", 0.03, "black", 0.016);
+  text("-z", cx, 3.7, 12.0, "SHOP", 0.1, "sign", 0.03);                            // lettering over the doorway
+  for (const x of [3.5, 7.3]) lantern("-z", x, 1.95, 11.55);
+}
+// Storage along the walls: steel shelving with crates, and a cluster of barrels in the front-right corner.
+shelf(-5.9, 11.55);
+shelf(-6.2, -1.5);
+board("+z", -1.0, 1.75, -2.0, 2.3, 1.3, 7);   // framed notice board on the front wall
+barrel(7.3, -0.4, 0, "redpaint");
+barrel(6.65, -0.55, 0, "pipe");
+barrel(7.35, 0.3, 0, "yellow");
+// A big rusty pipe along the right wall, bolted to the wall and rising into the ceiling by the front wall.
+pipe("z", [7.15, 3.6, 5.025], 12.95, 0.26, "rust", { flanges: [-5.0, -0.5, 4.2], brackets: [-4, -1.9, 1.0, 5.5], wall: [1, 0, 0], wallDist: 0.85, id: "lobby-pipe" });
+ball([7.15, 3.6, -1.45], 0.3, "rust");
+pipe("y", [7.15, 4.3, -1.45], 1.4, 0.26, "rust", { solid: false });
+// Fire extinguishers on two of the piers.
+for (const [x, z, face] of [[-4.4, 3.1, "+z"], [4.4, 8.6, "-z"]]) {
   onWall(face, x, 1.3, z, 0, 0, 0.07, 0.2, 0.5, 0.14, "redpaint");
   onWall(face, x, 1.3, z, 0, 0.3, 0.07, 0.1, 0.08, 0.1, "black");
 }
@@ -470,15 +577,20 @@ put([-7.97, 1.3, 11.0], [0.06, 2.6, 0.12], "dark", false);
 put([-7.955, 2.56, 10.1], [0.05, 0.12, 1.92], "hazard", false);
 
 // ---------------- Corridor ----------------
-rampRail(entryRamp, 2.3, -3, 0, -9, HALL);
+// Handrail on the right; the big pipe fills the left wall.
 rampRail(entryRamp, 4.7, -3, 0, -9, HALL);
-for (const x of [2.45, 4.55]) put([x, 2.5, -6], [0.2, 0.2, 6], "pipe");
-for (const x of [2.025, 4.975]) {
+for (const x of [2.025, 4.975])
   put([x, entryRamp.top.y + entryRamp.ny * 0.12, entryRamp.top.z + entryRamp.nz * 0.12], [0.05, 0.2, entryRamp.length], "hazard", false, { pitch: entryRamp.pitch });
-}
-for (const z of [-4.1, -5.5, -6.9]) {
-  chevron(2.02, 1.5 + (z + 3) * 0.25, z); chevron(4.98, 1.5 + (z + 3) * 0.25, z);
-}
+for (const z of [-4.1, -5.5, -6.9]) chevron(4.98, 1.5 + (z + 3) * 0.25, z);
+// A big rusty pipe on the left wall, with flanges and wall brackets. It bends up into the ceiling at the far end.
+// It is solid: grab it, stand on it, run along it.
+pipe("x", [1.5, 1.3, -3.9], 1.8, 0.32, "rust", { flanges: [0.45], id: "hall-pipe-in" });   // comes out of the left wall...
+ball([2.4, 1.3, -3.9], 0.34, "rust");                                                      // ...elbows...
+pipe("z", [2.4, 1.3, -6.1], 4.4, 0.32, "rust", { flanges: [-1.2, 1.0], brackets: [-1.6, 0.4, 1.8], wall: [-1, 0, 0], wallDist: 0.4, id: "hall-pipe" }); // ...and runs down the hall
+ball([2.4, 1.3, -8.3], 0.34, "rust");
+pipe("y", [2.4, 2.3, -8.3], 2.0, 0.32, "rust", { flanges: [-0.4], id: "hall-riser" });
+// Cool ceiling lights down the run.
+for (const z of [-4.4, -7.6]) put([3.5, 2.56, z], [0.8, 0.06, 0.3], "light", false);
 
 // ---------------- Warehouse ----------------
 // Container yard, front-left: two steel containers with a gap between, crate steps up to the first.
@@ -524,6 +636,26 @@ for (const z of [-20.5, -26, -30.2]) {
   put([0.5, HALL + 0.5, z], [0.2, 1.0, 0.2], "yellow", true, { id: "bollard" });
   put([0.5, HALL + 0.25, z], [0.24, 0.2, 0.24], "hazard", false);
 }
+
+// ---------------- Glass room (the lower bay behind the windows) ----------------
+// Long wall pipes, rust below and blue above, with collision so you can grab and run along them;
+// the blue one turns the corner along the north wall. A red standpipe rises in the south-west corner.
+pipe("z", [-15.7, 2.5, 6.2], 10.4, 0.2, "rust", { flanges: [-4.2, -1.2, 1.8, 4.6], brackets: [-3.0, 0.0, 3.0], wall: [-1, 0, 0], wallDist: 0.3, id: "bay-pipe-rust" });
+pipe("z", [-15.7, 3.1, 6.2], 10.4, 0.125, "pipe", { flanges: [-3.2, 0.2, 3.6], brackets: [-4.4, -0.8, 2.4], wall: [-1, 0, 0], wallDist: 0.3, id: "bay-pipe-blue" });
+ball([-15.7, 3.1, 11.4], 0.16, "pipe");
+pipe("x", [-12.55, 3.1, 11.4], 6.3, 0.12, "pipe", { flanges: [-2.4, 0.2, 2.6], brackets: [-1.3, 1.3], wall: [0, 0, 1], wallDist: 0.2, id: "bay-pipe-north" });
+pipe("y", [-15.7, -0.05, 0.98], 5.1, 0.14, "redpaint", { flanges: [1.9], id: "bay-riser" });
+// Two lattice gates in the north wall above the landing, each with a hazard-striped header and a green button.
+latticeGate(-14.3, 11.6, DECK_Y);
+latticeGate(-10.9, 11.6, DECK_Y);
+// Barrels: a cluster under the landing, another by the foot of the stairs.
+barrel(-9.9, 10.5, BAY_FLOOR, "redpaint");
+barrel(-9.35, 10.95, BAY_FLOOR, "pipe");
+barrel(-9.95, 11.2, BAY_FLOOR, "yellow");
+barrel(-14.0, 2.4, BAY_FLOOR, "rust");
+barrel(-13.45, 2.95, BAY_FLOOR, "redpaint");
+// The step out into window B's reveal: grating deck collision.
+put([-8.63, 0.15, 7.1], [0.74, 0.1, 2.6], "metal", true, { hidden: true, id: "bay-grating-window-b" });
 
 // ================= Collision boxes and step-sound surfaces =================
 // pitch (radians around X) makes a box a sloped slab; yaw only turns crate visuals.

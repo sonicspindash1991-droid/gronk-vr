@@ -40,6 +40,35 @@ function makeHazardTexture() {
   }
   return finishTexture(new THREE.CanvasTexture(canvas), 0.3);
 }
+function makeLatticeTexture() {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, size, size);
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 10;
+  for (let k = -3; k <= 3; k++) { // diagonal bars both ways: period 64 px, so it tiles cleanly
+    ctx.beginPath(); ctx.moveTo(k * 64, 0); ctx.lineTo(k * 64 + size * 2, size * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(k * 64 + size * 2, 0); ctx.lineTo(k * 64, size * 2); ctx.stroke();
+  }
+  return finishTexture(new THREE.CanvasTexture(canvas), 0.5);
+}
+function makeGlowTexture() {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, "rgba(255,196,120,0.85)");
+  g.addColorStop(0.35, "rgba(255,170,90,0.35)");
+  g.addColorStop(1, "rgba(255,150,70,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
 function finishTexture(texture, metres) {
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(1 / metres, 1 / metres);
@@ -110,6 +139,13 @@ async function buildWorld(scene) {
     })],
     ["sign", new THREE.MeshLambertMaterial({ map: metal, color: "#edf1f6", emissive: "#8f9db0", emissiveIntensity: 0.55 })],
     ["hazard", new THREE.MeshLambertMaterial({ map: makeHazardTexture() })],
+    ["lattice", new THREE.MeshLambertMaterial({
+      map: makeLatticeTexture(), color: "#8f959d", side: THREE.DoubleSide, transparent: true, alphaTest: 0.4
+    })],
+    ["glow", new THREE.MeshBasicMaterial({
+      map: makeGlowTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+    })],
+    ["lamp", new THREE.MeshBasicMaterial({ color: "#ffd9a2", fog: false })],
     ["light", new THREE.MeshBasicMaterial({ color: "#ffffff", fog: false })],
     ["red", new THREE.MeshBasicMaterial({ color: "#ff3b30" })],
     ["screen", new THREE.MeshBasicMaterial({ color: "#8dffb0" })]
@@ -133,7 +169,24 @@ async function buildWorld(scene) {
       material = new THREE.MeshLambertMaterial({ color: block.color ?? "#ff00ff", map: tile });
       materials.set(key, material);
     }
-    const geometry = blockGeometry(...block.size);
+    let geometry;
+    if (block.cylinder) { // round pipes, barrels, flanges: { axis: "x" | "y" | "z", radius, length, segments }
+      const { axis, radius, length, segments = 14 } = block.cylinder;
+      geometry = new THREE.CylinderGeometry(radius, radius, length, segments, 1, false);
+      const uv = geometry.getAttribute("uv");
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2 * Math.PI * radius, uv.getY(i) * length);
+      if (axis === "x") geometry.rotateZ(Math.PI / 2);
+      else if (axis === "z") geometry.rotateX(Math.PI / 2);
+    } else if (block.sphere) { // pipe elbows
+      const { radius } = block.sphere;
+      geometry = new THREE.SphereGeometry(radius, 14, 10);
+      const uv = geometry.getAttribute("uv");
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2 * Math.PI * radius, uv.getY(i) * Math.PI * radius);
+    } else if (block.material === "glow") {
+      geometry = new THREE.BoxGeometry(...block.size); // 0..1 UVs so the gradient fits the face
+    } else {
+      geometry = blockGeometry(...block.size);
+    }
     if (block.pitch) geometry.rotateX(block.pitch);
     if (block.yaw) geometry.rotateY(block.yaw);
     geometry.translate(...block.centre);
@@ -252,27 +305,7 @@ async function buildWorld(scene) {
     light.position.set(x, y, z);
     scene.add(light);
   }
-  // Two rusty horizontal pipes along the west wall, and a blue pipe along the
-  // north wall above the upper landing.
-  for (const p of [{ y: 2.9, r: 0.2 }, { y: 3.45, r: 0.125 }]) {
-    addCyl("rust", p.r, p.r, 10.2, 12, [-15.7, p.y, 6.1], "z");        // z 1.0..11.2
-    for (const z of [1.1, 3.6, 6.1, 8.6, 11.1]) {
-      addCyl("metal", p.r + 0.05, p.r + 0.05, 0.07, 12, [-15.7, p.y, z], "z");
-      addRing("metal", p.r + 0.012, 0.018, [-15.7, p.y, z], "z", 12);
-    }
-    for (const z of [2.2, 6.1, 10.0])
-      addBox("dark", [0.3, 0.06, 0.07], [-15.85, p.y + p.r + 0.03, z]);
-  }
-  addCyl("pipe", 0.11, 0.11, 6.6, 12, [-12.6, 3.5, 11.4], "x");
-  for (const x of [-15.8, -13.8, -11.8, -9.4]) {
-    addCyl("metal", 0.16, 0.16, 0.07, 12, [x, 3.5, 11.4], "x");
-    addRing("metal", 0.125, 0.018, [x, 3.5, 11.4], "x", 12);
-  }
-  // Red standpipe in the south-west corner, rising to the top pipe.
-  addCyl("redpaint", 0.14, 0.14, 5.5, 12, [-15.7, 0.15, 0.98]);        // floor -2.6 up to 2.9
-  addRing("redpaint", 0.16, 0.06, [-15.7, 2.9, 0.98], "x", 12);
-  addCyl("metal", 0.19, 0.19, 0.07, 12, [-15.7, -2.53, 0.98]);
-  addCyl("metal", 0.185, 0.185, 0.06, 12, [-15.7, 0.4, 0.98]);
+  // The wall pipes and the red standpipe are built from map.js now (round, with collision).
   // High bar-grating gallery (top y = 0.2): window deck and north catwalk.
   // The grating planes use metre UVs, so the texture repeats every TILE.grating.
   // One plane per deck: the material is double-sided, so the same single layer
@@ -309,6 +342,7 @@ async function buildWorld(scene) {
   };
   addGratingDeck(-11.0, -8.26, 0.8, 4.4, DECK_Y);   // deck along the window, east of the open entry
   addGratingDeck(-11.0, -9.0, 4.4, 9.0, DECK_Y);    // catwalk to the upper landing
+  addGratingDeck(-9.0, -8.26, 5.8, 8.4, DECK_Y);    // the catwalk's step out into window B's reveal
   // Dark steel handrail on the open (east) side of the concrete stair ramp.
   const stairPitch = Math.atan2(BAY_FLOOR - DECK_Y, -(3.6 - 9.0));
   const railX = -14.13, railY = (BAY_FLOOR + DECK_Y) / 2 + 0.86, railZ = 6.3;
