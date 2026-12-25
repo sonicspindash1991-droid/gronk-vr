@@ -28,7 +28,7 @@ async function createGame(container, options) {
   container.appendChild(renderer.domElement);
   const scene = new THREE3.Scene;
   const { mirror } = await buildWorld(scene);
-  const camera = new THREE3.PerspectiveCamera(65, container.clientWidth / Math.max(1, container.clientHeight), 0.05, 120);
+  const camera = new THREE3.PerspectiveCamera(65, container.clientWidth / Math.max(1, container.clientHeight), 0.08, 100);
   const rig = new THREE3.Group;
   rig.add(camera);
   scene.add(rig);
