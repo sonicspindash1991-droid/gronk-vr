@@ -55,15 +55,6 @@ function star(ctx, x, y, r) {
 }
 
 const PICTURES = {
-  computer: () => pixels(256, 192, "#050607", (ctx, text) => {
-    text("GronkOS", 128, 18, 20);
-    ctx.fillStyle = "#777"; ctx.fillRect(84, 38, 1, 76);
-    ["WELCOME", "MODES", "SHOP", "MAP"].forEach((line, i) => text((i ? " " : ">") + line, 12, 46 + i * 15, 11, i ? "#8d8d8d" : "#fff", "left"));
-    text("WELCOME", 170, 48, 17); text("MONKEY", 170, 68, 17, "#ffb347");
-    text("GAME MODES: WIP", 170, 90, 11, "#ff9a3c"); text("SHOP: CLOSED", 170, 105, 11, "#ff9a3c");
-    ["push off the ground to move", "swing down fast to jump", "touch green buttons for gates"].forEach((line, i) => text(line, 128, 136 + i * 14, 11, i === 1 ? "#ffb347" : "#5dff7a"));
-    text("_", 128, 178, 12, "#fff");
-  }),
   leaderboard: () => pixels(320, 200, "#0b0e14", (ctx, text) => {
     text("Leaderboard", 20, 22, 20, "#fff", "left");
     ctx.strokeStyle = "#4a5468"; ctx.strokeRect(16.5, 38.5, 287, 142);
@@ -86,31 +77,9 @@ const PICTURES = {
     text("CLOSED", w / 2, 28, 32, "#17150f"); text("SHOP OPENS LATER", w / 2, 54, 13, "#17150f");
   }),
   yourart: () => pixels(150, 22, "#0c0c0d", (ctx, text, w, h) => text("YOUR ART HERE", w / 2, h / 2 + 1, 15)),
-  matrix: () => {
-    const random = makeRandom(11);
-    const texture = pixels(232, 152, "#000", (ctx, text, w, h) => {
-      ctx.font = "bold 7px monospace";
-      for (let x = 2; x < w; x += 6) {
-        let bright = 0;
-        for (let y = 0; y < h; y += 7) {
-          if (random() < 0.09) bright = 1; else bright *= 0.86;
-          if (bright < 0.12 || random() < 0.2) continue;
-          ctx.fillStyle = `rgb(${bright > 0.9 ? 150 : 10},${Math.round(60 + bright * 190)},${bright > 0.9 ? 150 : 50})`;
-          ctx.fillRect(x + Math.floor(random() * 2), y, 1 + Math.floor(random() * 3), 1); ctx.fillRect(x + Math.floor(random() * 3), y + 2, 2, 1 + Math.floor(random() * 3));
-        }
-      }
-    });
-    texture.wrapT = THREE.RepeatWrapping;
-    return texture;
-  },
-  fanart: () => smooth(1536, 564, fanArt)
+  fanart: () => smooth(1536, 564, fanArt),
+  lower: () => pixels(170, 42, "#101113", (ctx, text, w, h) => { dottedFrame(ctx, w, h); text("LOWER LEVEL", w / 2, h / 2 + 1, 20); })
 };
-const card = (background, title) => () => pixels(52, 84, background, (ctx, text, w) => {
-  text(title, w / 2, 13, 13); ctx.fillStyle = "rgba(255,255,255,.75)";
-  for (let y = 28; y < 74; y += 7) ctx.fillRect(8, y, 22 + ((y * 13) % 15), 2);
-});
-Object.assign(PICTURES, { card_green: card("#1f8a43", "HI!"), card_grey: card("#3a4048", "MAP"), card_pink: card("#b8285f", "TIPS"), card_dark: card("#23262d", "NEWS") });
-
 const cache = new Map();
 export function picture(name) {
   if (!cache.has(name)) cache.set(name, PICTURES[name]());

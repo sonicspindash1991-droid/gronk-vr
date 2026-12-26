@@ -1,9 +1,10 @@
 # Makes the map's prop models in models/*.obj. Run from the project folder:
 #   python tools/make_models.py          (needs: pip install numpy)
+#   python tools/make_models.py tree vat   makes only those two
 # Every model stands on y = 0, is centred on x/z and faces +z. Sizes are metres.
 # "usemtl" names are the material names in scripts/world.js.
 # The material "paint" is a placeholder: map.js picks its colour per prop.
-import math, os
+import math, os, sys
 import numpy as np
 
 V = lambda *a: np.array(a, float)
@@ -131,7 +132,8 @@ class Model:
                 self.poly(mat, [c + p * sq for p in pts], ns)
 
     def tube(self, mat, path, r, seg=8, closed=False):
-        """Round bar following a list of points."""
+        """Round bar following a list of points. r may be a list: one thickness per point."""
+        rs = list(r) if isinstance(r, (list, tuple)) else [r] * len(path)
         P = [V(*p) for p in path]; n = len(P); rings = []; up = V(0, 1, 0)
         for i in range(n):
             a, b = P[(i - 1) % n if closed else max(i - 1, 0)], P[(i + 1) % n if closed else min(i + 1, n - 1)]
@@ -143,12 +145,12 @@ class Model:
             rings.append((P[i], u, w))
         L = 0
         for i in range(n if closed else n - 1):
-            (p, u, w), (q, u2, w2) = rings[i], rings[(i + 1) % n]; d = np.linalg.norm(q - p)
+            (p, u, w), (q, u2, w2) = rings[i], rings[(i + 1) % n]; d = np.linalg.norm(q - p); r, r2 = rs[i], rs[(i + 1) % n]
             for k in range(seg):
                 a, b = 2 * math.pi * k / seg, 2 * math.pi * (k + 1) / seg
                 n0, n1 = u * math.cos(a) + w * math.sin(a), u * math.cos(b) + w * math.sin(b)
                 m0, m1 = u2 * math.cos(a) + w2 * math.sin(a), u2 * math.cos(b) + w2 * math.sin(b)
-                f = [p + n0 * r, q + m0 * r, q + m1 * r, p + n1 * r]; N = [n0, m0, m1, n1]
+                f = [p + n0 * r, q + m0 * r2, q + m1 * r2, p + n1 * r]; N = [n0, m0, m1, n1]
                 uv = [(k * r, L), (k * r, L + d), (k * r + r, L + d), (k * r + r, L)]
                 if np.dot(np.cross(f[1] - f[0], f[2] - f[0]), n0 + n1) < 0: f, N, uv = f[::-1], N[::-1], uv[::-1]
                 self.poly(mat, f, N, uv)
@@ -167,6 +169,7 @@ class Model:
             self.poly(mat, [(-w / 2, -h / 2, 0), (w / 2, -h / 2, 0), (w / 2, h / 2, 0), (-w / 2, h / 2, 0)], uvs=[(0, 0), (1, 0), (1, 1), (0, 1)])
 
     def save(self, name):
+        if len(sys.argv) > 1 and name not in sys.argv[1:]: return
         os.makedirs("models", exist_ok=True)
         vs, ns, ts, out = {}, {}, {}, []
         def idx(table, key): return table.setdefault(key, len(table) + 1)
@@ -210,15 +213,8 @@ for i in range(4): m.cyl("black", (0.12 + i * 0.05, Y - H / 2 + 0.05, 0.247), 0.
 m.cyl("green_light", (0.345, Y - H / 2 + 0.05, 0.245), 0.014, 0.02, "z", 10)
 m.save("computer")
 
-m = Model()                                                     # chunky keyboard
-with m.at((0, 0.03, 0), rot("x", 6)):
-    m.box("black", (0, 0, 0), (1.0, 0.035, 0.40), 0.012)
-    def key(x, z, w=0.062): m.box("keycap", (x, 0.042, z), (w, 0.05, 0.062), 0.008, taper=(0.78 if w < .1 else .93, 0.76))
-    for row in range(4):
-        for col in range(10): key(-0.44 + col * 0.072 + row * 0.012, -0.145 + row * 0.074)
-    key(-0.12, 0.151, 0.36); key(-0.40, 0.151, 0.1); key(0.16, 0.151, 0.1)
-    for row in range(4):
-        for col in range(3): key(0.32 + col * 0.072, -0.145 + row * 0.074)
+m = Model()                                                     # keyboard base; the keys are made in scripts/computer.js
+m.box("black", (0, 0.0175, 0), (1.58, 0.035, 0.47), 0.012)
 m.save("keyboard")
 
 
@@ -249,9 +245,6 @@ m.tube("gold", [(0, 0.28, 0.02), (0, 0.26, 0.08), (0, 0.20, 0.10), (0, 0.17, 0.0
 m.tube("gold", [(0, 0.20, 0.24), (0, top - 0.005, 0.24)], 0.009, 6)
 m.save("wall_lantern")
 
-m = Model(); top = lantern_body(m, 0.02, 0.85, "dark", "lamp")
-m.tube("dark", [(math.cos(a) * .035, top + .02 + math.sin(a) * .035, 0) for a in np.linspace(0, 2 * math.pi, 12, False)], 0.006, 6, True)
-m.save("desk_lantern")
 
 # ======================= Game-mode podium =======================
 m = Model(); P8 = 0.5
@@ -329,73 +322,6 @@ for s in (-1, 1):
     m.box("dark", (s * .07, 1.05, .41), (.05, .16, .03), .006)
 m.save("cabinet")
 
-m = Model()                                                     # green generator / dumpster box in the lobby alcove
-m.box("paint", (0, .98, 0), (1.5, 1.72, .95), .03); m.box("dark", (0, .06, 0), (1.55, .12, 1.0), .015); m.box("paint", (0, 1.9, 0), (1.58, .13, 1.03), .03)
-for i in range(7): m.box("dark", (-.38, 1.22 + i * .075, .478), (.52, .035, .02))
-m.box("paint", (.36, 1.02, .485), (.60, 1.35, .03), .01); m.tube("steel", [(.14, .92, .50), (.14, .92, .54), (.14, 1.16, .54), (.14, 1.16, .50)], .012, 6)
-m.box("hazard", (0, .20, .482), (1.44, .13, .012)); m.box("yellow", (-.70, .24, .47), (.12, .24, .06), .01); m.box("yellow", (.70, .24, .47), (.12, .24, .06), .01)
-m.box("black", (.44, 1.44, .503), (.24, .16, .012)); m.cyl("green_light", (.38, 1.44, .51), .022, .02, "z", 10); m.cyl("red_light", (.48, 1.44, .51), .022, .02, "z", 10)
-m.save("generator")
-
-# ======================= Statue with a straw hat =======================
-m = Model()
-m.lathe("stone_dark", [(.50, 0), (.50, .06), (.45, .09)], 24, cap=True)
-m.lathe("stone_dark", [(.42, .09), (.42, .60)], 24, cap=False)
-for i in range(12):
-    with m.at(R=rot("y", i * 30)): m.box("black", (0, .34, .415), (.085, .46, .03))
-m.lathe("stone_dark", [(.42, .60), (.50, .63), (.50, .67), (.0, .67)], 24, cap=False)
-m.lathe("wood", [(.47, .67), (.49, .69), (.49, .72), (.46, .74), (0, .74)], 24, cap=False)
-by = .74
-m.lathe("stone", [(.24, by), (.26, by + .10), (.27, by + .22), (.23, by + .33), (.13, by + .39), (.11, by + .44)], 18, cap=False)
-m.ball("stone", (0, by + .20, .06), .22, 16, 10, (1.0, .8, .75))
-for s in (-1, 1):
-    m.ball("stone", (s * .27, by + .27, 0), .12, 14, 9, (1, 1, .95))
-    with m.at((s * .31, by + .11, 0), rot("z", s * 6)): m.lathe("stone", [(.085, -.11), (.10, .02), (.10, .14)], 14)
-hy = by + .57
-m.ball("stone", (0, hy, 0), .165, 18, 12, (.95, 1.05, .95))
-m.ball("stone", (0, hy - .045, .10), .115, 16, 10, (1.05, .78, .85))
-m.ball("stone", (0, hy + .055, .11), .085, 14, 8, (1.55, .38, .7))
-for s in (-1, 1):
-    m.ball("stone", (s * .165, hy + .01, -.01), .048, 10, 8, (.5, 1, .9)); m.ball("black", (s * .055, hy + .02, .148), .019, 10, 6)
-    m.ball("black", (s * .022, hy - .02, .193), .010, 8, 5)
-m.tube("black", [(-.07, hy - .072, .172), (-.03, hy - .08, .193), (.03, hy - .08, .193), (.07, hy - .072, .172)], .005, 5)
-m.lathe("straw", [(.375, hy + .085), (.38, hy + .10), (.20, hy + .20), (.03, hy + .29), (0, hy + .295)], 28, cap=False)
-m.lathe("straw", [(0, hy + .23), (.375, hy + .085)], 28, cap=False)
-for rr, yy in ((.372, .098), (.29, .15), (.20, .202), (.11, .25)):
-    m.tube("straw", [(rr * math.cos(t), hy + yy, rr * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 28, False)], .007, 5, True)
-m.save("statue")
-
-# ======================= Lobby fittings =======================
-m = Model(); rng = np.random.default_rng(3)                     # square concrete planter with a leafy plant
-def ringbox(mat, w0, w1, y0, y1): m.box(mat, (0, (y0 + y1) / 2, 0), (w0, y1 - y0, w0), .012, taper=(w1 / w0, w1 / w0))
-ringbox("planter", .56, .66, 0, .58); ringbox("planter", .74, .74, .56, .64); m.box("soil", (0, .642, 0), (.62, .012, .62))
-for i in range(34):
-    yaw, lean, L = rng.uniform(0, 360), rng.uniform(8, 62), rng.uniform(.34, .72); w = rng.uniform(.035, .06)
-    with m.at((rng.uniform(-.12, .12), .64, rng.uniform(-.12, .12)), rot("y", yaw)):
-        prev = V(0, 0, 0); a = math.radians(lean * .4); pts = [prev]
-        for k in range(4):
-            a += math.radians(lean * .28); prev = prev + V(0, math.cos(a), math.sin(a)) * L / 4; pts.append(prev)
-        ws = [w * .25, w * .9, w, w * .7, 0.002]
-        for k in range(4):
-            q = [pts[k] + V(-ws[k], 0, 0), pts[k + 1] + V(-ws[k + 1], 0, 0), pts[k + 1] + V(ws[k + 1], 0, 0), pts[k] + V(ws[k], 0, 0)]
-            mat = "leaf" if i % 3 else "leaf_light"; m.poly(mat, q); m.poly(mat, q[::-1])
-m.save("planter")
-
-m = Model()                                                     # ribbed display counter
-m.box("counter", (0, .32, 0), (2.5, .56, .62), .02); m.box("black", (0, .03, 0), (2.4, .06, .56)); m.box("counter", (0, .63, 0), (2.62, .08, .74), .02)
-for i in range(12): m.cyl("counter", (-1.13 + i * .2055, .32, .31), .075, .54, seg=12)
-for s in (-1, 1): m.cyl("counter", (s * 1.25, .32, 0), .075, .54, seg=12)
-m.save("counter")
-
-def easel(name, w, h):                                          # a card leaning back on a little stand; "paint" picks its picture
-    m = Model()
-    with m.at((0, .02, 0), rot("x", -14)):
-        m.box("dark", (0, h / 2, -.012), (w + .03, h + .03, .018), .004); m.screen("paint", (0, h / 2, .0), w, h)
-        m.box("dark", (0, -.005, .015), (w + .03, .02, .05))
-    with m.at((0, .0, -.12), rot("x", 14)): m.box("dark", (0, h * .35, 0), (.03, h * .7, .012))
-    m.save(name)
-easel("display_card", .26, .42)
-
 m = Model()                                                     # staff door in its frame. Wall is z = 0
 m.box("steel", (-.53, 1.06, .04), (.10, 2.12, .10), .01); m.box("steel", (.53, 1.06, .04), (.10, 2.12, .10), .01); m.box("steel", (0, 2.14, .04), (1.16, .10, .10), .01)
 m.box("paint", (0, 1.045, .02), (.96, 2.09, .05), .006)
@@ -410,10 +336,6 @@ m.box("black", (0, -.02, 0), (1.2, .04, .8))
 for s in (-1, 1): m.box("black", (s * .625, -.045, 0), (.07, .09, .86), .008); m.box("black", (0, -.045, s * .425), (1.32, .09, .07), .008)
 m.box("paint", (0, -.048, 0), (1.18, .02, .78))
 m.save("ceiling_light")
-
-m = Model()                                                     # square wall light. Wall is z = 0
-m.box("black", (0, 0, .025), (.50, .50, .05), .01); m.box("light", (0, 0, .05), (.41, .41, .025), .008)
-m.save("wall_light")
 
 m = Model()                                                     # spotlight above the shop sign; aims down. Wall is z = 0
 m.box("dark", (0, .10, .02), (.14, .14, .04), .01); m.tube("dark", [(0, .10, .03), (0, .14, .25), (0, .08, .42)], .016, 7)
@@ -461,7 +383,9 @@ LET = {"S": [[(.86, .84), (.68, 1), (.32, 1), (.12, .84), (.12, .64), (.3, .5), 
        "P": [[(.12, 0), (.12, 1), (.7, 1), (.88, .86), (.88, .6), (.7, .45), (.12, .45)]],
        "F": [[(.12, 0), (.12, 1), (.86, 1)], [(.12, .52), (.7, .52)]], "A": [[(.1, 0), (.1, .75), (.35, 1), (.65, 1), (.9, .75), (.9, 0)], [(.1, .42), (.9, .42)]],
        "N": [[(.12, 0), (.12, 1), (.88, 0), (.88, 1)]], "R": [[(.12, 0), (.12, 1), (.7, 1), (.88, .86), (.88, .6), (.7, .45), (.12, .45)], [(.5, .45), (.88, 0)]],
-       "T": [[(.05, 1), (.95, 1)], [(.5, 1), (.5, 0)]]}
+       "T": [[(.05, 1), (.95, 1)], [(.5, 1), (.5, 0)]], "K": [[(.12, 0), (.12, 1)], [(.88, 1), (.2, .48), (.88, 0)]], "W": [[(.05, 1), (.25, 0), (.5, .7), (.75, 0), (.95, 1)]],
+       "C": [[(.88, .84), (.7, 1), (.3, 1), (.12, .82), (.12, .18), (.3, 0), (.7, 0), (.88, .16)]], "E": [[(.86, 1), (.12, 1), (.12, 0), (.86, 0)], [(.12, .52), (.7, .52)]], "I": [[(.5, 0), (.5, 1)]],
+       "G": [[(.88, .84), (.7, 1), (.3, 1), (.12, .82), (.12, .18), (.3, 0), (.7, 0), (.88, .18), (.88, .46), (.55, .46)]], "B": [[(.12, 0), (.12, 1), (.68, 1), (.86, .87), (.86, .65), (.68, .53), (.12, .53)], [(.68, .53), (.88, .4), (.88, .14), (.68, 0), (.12, 0)]]}
 def word(name, text, h, mat, depth):
     m = Model(); adv = h * .98; w = adv * (len(text) - 1) + h * .8
     for i, ch in enumerate(text):
@@ -471,24 +395,6 @@ def word(name, text, h, mat, depth):
 word("shop_letters", "SHOP", .72, "letters", .13); word("fanart_letters", "FAN ART", .34, "letters", .06)
 
 # ======================= Industrial halls =======================
-m = Model()                                                     # sliding gate, 3 m x 2.75 m, solid below, lattice window above. Centred on z = 0
-W, H = 3.0, 2.75
-for s in (-1, 1):
-    m.box("steel", (s * (W / 2 - .06), H / 2, 0), (.12, H, .12), .01)
-m.box("steel", (0, H - .06, 0), (W, .12, .12), .01)
-m.box("rusty_steel", (0, .69, 0), (W - .2, 1.38, .08)); m.box("rusty_steel", (0, 2.52, 0), (W - .2, .3, .08)); m.box("rusty_steel", (1.22, 1.88, 0), (.34, 1.05, .08))
-m.box("hazard", (0, .20, 0), (W - .22, .34, .10))
-y0, y1, x0, x1 = 1.38, 2.38, -1.4, 1.06
-for z, d in ((-.012, 1), (.012, -1)):
-    for k in range(-6, 22):
-        a = [(x0 + k * .2, y0), (x0 + k * .2 + (y1 - y0), y1)] if d > 0 else [(x0 + k * .2, y1), (x0 + k * .2 + (y1 - y0), y0)]
-        (ax, ay), (bx, by) = a; sl = (by - ay) / (bx - ax)
-        if ax < x0: ay += sl * (x0 - ax); ax = x0
-        if bx > x1: by -= sl * (bx - x1); bx = x1
-        if bx - ax < .04: continue
-        with m.at(((ax + bx) / 2, (ay + by) / 2, z), rot("z", math.degrees(math.atan2(by - ay, bx - ax)))): m.box("dark", (0, 0, 0), (math.hypot(bx - ax, by - ay), .036, .022))
-m.save("gate")
-
 m = Model(); m.box("black", (0, 0, .025), (.20, .26, .05), .012); m.box("paint", (0, 0, .055), (.13, .17, .03), .01); m.save("gate_button")
 m = Model(); m.box("black", (0, 0, .03), (.20, .40, .06), .012)
 for y in (-.085, .085): m.box("red_light", (0, y, .062), (.12, .13, .02), .008)
@@ -542,3 +448,42 @@ m = Model()                                                     # pipe strap and
 m.lathe("black", [(1.0, -.12), (1.05, -.12), (1.05, .12), (1.0, .12)], 18, axis="x", cap=False)
 m.save("pipe_strap")
 
+# ======================= Lobby furniture =======================
+m = Model()                                                     # bent-arm desk lamp, shining towards +z
+m.lathe("paint", [(.115, 0), (.115, .02), (.10, .035), (0, .04)], 18); m.tube("steel", [(0, .03, 0), (0, .30, -.11), (0, .52, .06)], .011, 7)
+for q in ((0, .30, -.11), (0, .52, .06)): m.ball("steel", q, .02, 8, 6)
+with m.at((0, .52, .08), rot("x", -35)):
+    m.lathe("paint", [(.115, -.12), (.105, -.08), (.05, .02), (.03, .05), (0, .055)], 16, cap=False); m.lathe("paint", [(.045, .02), (.11, -.12)], 16, cap=False); m.ball("light_warm", (0, -.065, 0), .042, 10, 8)
+m.save("desk_lamp")
+
+# ======================= Lower room =======================
+m = Model(); r = 1.35                                           # open vat of sludge
+m.lathe("paint", [(r - .12, 0), (r - .12, .22), (r, .30), (r, 2.18), (r + .07, 2.20), (r + .07, 2.30), (r - .10, 2.30), (r - .10, 1.95)], 28, cap=False)
+for y in (.62, 1.35): m.lathe("steel", [(r + .005, y), (r + .03, y + .01), (r + .03, y + .10), (r + .005, y + .11)], 28, cap=False)
+for i in range(6):
+    a = i * math.pi / 3; m.box("dark", (math.cos(a) * (r - .15), .12, math.sin(a) * (r - .15)), (.18, .24, .18), .01)
+m.lathe("goo", [(r - .10, 2.0), (.9, 2.03), (.5, 1.99), (.2, 2.05), (0, 2.06)], 24, cap=False)
+for x, z, q in ((.5, .3, .13), (-.6, .4, .09), (-.2, -.7, .16), (.75, -.35, .08), (.1, .85, .07)): m.ball("goo", (x, 2.0, z), q, 10, 6, (1, .5, 1))
+m.cyl("dark", (0, .95, r + .05), .17, .10, "z", 16); m.cyl("lamp", (0, .95, r + .105), .13, .01, "z", 16); m.tube("black", [(0, .95, r + .115), (.06, 1.03, r + .115)], .008, 4)
+m.tube("steel", [(-.55, .42, r - .1), (-.55, .42, r + .20), (-.55, .12, r + .20)], .055, 8)
+with m.at((-.55, .56, r + .12), rot("x", 90)): m.tube("redpaint", [(.12 * math.cos(t), 0, .12 * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 12, False)], .014, 5, True)
+m.save("vat")
+
+m = Model()                                                     # sliding gate, 3 m x 2.75 m, solid below, lattice window above. Centred on z = 0
+W, H = 3.0, 2.75
+for s in (-1, 1):
+    m.box("dark", (s * (W / 2 - .06), H / 2, 0), (.12, H, .12), .01)
+m.box("dark", (0, H - .06, 0), (W, .12, .12), .01)
+m.box("rusty_steel", (0, .69, 0), (W - .2, 1.38, .08)); m.box("rusty_steel", (0, 2.52, 0), (W - .2, .3, .08))
+for s in (-1, 1): m.box("rusty_steel", (s * 1.22, 1.88, 0), (.34, 1.05, .08))
+m.box("hazard", (0, .20, 0), (W - .22, .34, .10))
+y0, y1, x0, x1 = 1.37, 2.38, -1.06, 1.06
+for z, d in ((-.012, 1), (.012, -1)):
+    for k in range(-6, 22):
+        a = [(x0 + k * .2, y0), (x0 + k * .2 + (y1 - y0), y1)] if d > 0 else [(x0 + k * .2, y1), (x0 + k * .2 + (y1 - y0), y0)]
+        (ax, ay), (bx, by) = a; sl = (by - ay) / (bx - ax)
+        if ax < x0: ay += sl * (x0 - ax); ax = x0
+        if bx > x1: by -= sl * (bx - x1); bx = x1
+        if bx - ax < .04: continue
+        with m.at(((ax + bx) / 2, (ay + by) / 2, z), rot("z", math.degrees(math.atan2(by - ay, bx - ax)))): m.box("dark", (0, 0, 0), (math.hypot(bx - ax, by - ay), .036, .022))
+m.save("gate")

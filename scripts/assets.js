@@ -18,11 +18,13 @@ export default {
   "worn_paint.jpg": "./textures/worn_paint.jpg",
   "rusty_steel.jpg": "./textures/rusty_steel.jpg",
   "crate_wood.jpg": "./textures/crate_wood.jpg",
-  "weave.jpg": "./textures/weave.jpg",
   "gronklogo.png": "./gronklogo.png",
   "bootup.wav": "./bootup.wav",
   "concretestep1.wav": "./concretestep1.wav",
   "concretestep2.wav": "./concretestep2.wav",
   "metalstep1.wav": "./metalstep1.wav",
-  "metalstep2.wav": "./metalstep2.wav"
+  "metalstep2.wav": "./metalstep2.wav",
+  "keyclick.wav": "./keyclick.wav",
+  "doorbutton.wav": "./doorbutton.wav",
+  "dooropen.wav": "./dooropen.wav"
 };

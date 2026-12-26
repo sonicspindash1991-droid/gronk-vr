@@ -3,10 +3,12 @@ import { createPlayer, respawn, resetHands, stepPlayer } from "./locomotion.js";
 import { MAP_BOXES, QUIET_BOXES, METAL_BOXES, SPAWN } from "./map.js";
 import { Monkey, loadMonkey } from "./monkey.js";
 import { applyAtmosphere, buildWorld } from "./world.js";
-import { createGates } from "./gates.js";
+import { createGates, createGateSounds } from "./gates.js";
 import { bootProgress, advancePlayer, contactFeedback, fingerTargets, mouthOpen, touchesQuiet, touchesMetal } from "./rules.js";
+import { createComputer } from "./computer.js";
+import { settings, volume } from "./settings.js";
 import assets from "./assets.js";
-var SNAP_TURN = Math.PI / 6;
+var SMOOTH_TURN = Math.PI / 6; // radians per second for each step of TURN SPEED
 var CURL_SPEED = 18;
 var UP2 = new THREE3.Vector3(0, 1, 0);
 async function isVRSupported() {
@@ -28,8 +30,9 @@ async function createGame(container, options) {
   renderer.xr.setReferenceSpaceType("local-floor");
   container.appendChild(renderer.domElement);
   const scene = new THREE3.Scene;
-  const { mirror, gateMeshes, update: updateWorld } = await buildWorld(scene);
+  const { mirror, gateMeshes, keys, update: updateWorld } = await buildWorld(scene);
   const gates = createGates();
+  const playGateSounds = createGateSounds();
   gates.gates.forEach((g, i) => { g.mesh = gateMeshes[i]; });
   const camera = new THREE3.PerspectiveCamera(65, container.clientWidth / Math.max(1, container.clientHeight), 0.08, 100);
   const rig = new THREE3.Group;
@@ -37,6 +40,19 @@ async function createGame(container, options) {
   scene.add(rig);
   const player = new Monkey(template, options.color);
   scene.add(player.group);
+  // The computer at spawn: fingertips press its keys (see computer.js).
+  const applySettings = () => { mirror.glass.visible = settings.mirror; };
+  const computer = createComputer(keys, {
+    onColor(hex) { player.setColor(hex); options.onColorChange?.(hex); },
+    onChange: applySettings,
+    onPress(hand) { playSound(keySound, "keys"); buzz(hand, 0.35, 18); }
+  });
+  computer.setColor(options.color);
+  applySettings();
+  const fingertips = [new THREE3.Vector3(), new THREE3.Vector3()];
+  // The very end of each index finger, as drawn; null while that hand is not tracked.
+  const readFingertips = () => fingertips.map((tip, i) => pose.hands[i]
+    ? player.bones.get(`index3_${i === 0 ? "L" : "R"}`).localToWorld(tip.set(0, 0.026, 0)) : null);
   // For the mirror pass the camera sits at a mirrored viewpoint behind the
   // glass; see updateMirror in world.js. The actual player is rendered. Leave
   // the mirror's target and camera reachable for local testing.
@@ -63,12 +79,28 @@ async function createGame(container, options) {
   bootAudio.preload = "auto";
   const stepSounds = [new Audio(assets["concretestep1.wav"]), new Audio(assets["concretestep2.wav"])];
   const metalStepSounds = [new Audio(assets["metalstep1.wav"]), new Audio(assets["metalstep2.wav"])];
-  [...stepSounds, ...metalStepSounds].forEach(a => { a.preload = "auto"; a.volume = 0.7; });
+  [...stepSounds, ...metalStepSounds].forEach(a => { a.preload = "auto"; });
+  const keySound = new Audio(assets["keyclick.wav"]);
+  keySound.preload = "auto";
   let lastHandTouch = [false, false];
+  function playSound(sound, kind) {
+    sound.volume = volume(kind);
+    if (!sound.volume) return;
+    sound.currentTime = 0;
+    sound.play().catch(() => {});
+  }
   function playStep(sounds) {
-    const s = sounds[Math.floor(Math.random() * sounds.length)];
-    s.currentTime = 0;
-    s.play().catch(() => {});
+    playSound(sounds[Math.floor(Math.random() * sounds.length)], "steps");
+  }
+  // Vibrate the controller in one hand (0 = left, 1 = right).
+  function buzz(hand, strength, duration) {
+    if (!settings.vibration) return;
+    for (const source of renderer.xr.getSession()?.inputSources ?? []) {
+      if (source.handedness !== (hand === 0 ? "left" : "right")) continue;
+      const actuator = source.gamepad?.hapticActuators?.[0];
+      if (actuator) void actuator.pulse(strength, duration).catch(() => {});
+      else if (source.gamepad?.vibrationActuator) void source.gamepad.vibrationActuator.playEffect("dual-rumble", { duration, strongMagnitude: strength, weakMagnitude: strength }).catch(() => {});
+    }
   }
   function startIntro() {
     introGroup.visible = true;
@@ -79,6 +111,7 @@ async function createGame(container, options) {
     introStart = performance.now();
     introActive = true;
     container.dataset.phase = "boot";
+    bootAudio.volume = volume("boot");
     bootAudio.currentTime = 0;
     bootAudio.play().catch(() => {});
   }
@@ -158,16 +191,23 @@ async function createGame(container, options) {
         mine[f] += ((targets[f] ?? 0) - mine[f]) * blend;
       if (index === 1 && !introActive) {
         const stick = pad.axes[2] ?? 0;
-        if (Math.abs(stick) < 0.3)
-          turnArmed = true;
-        else if (turnArmed && Math.abs(stick) > 0.7) {
-          turnArmed = false;
+        // Turn around the head, so the view does not slide sideways.
+        const turnBy = (angle) => {
           const before = input.head;
-          yaw -= Math.sign(stick) * SNAP_TURN;
+          yaw -= angle;
           const after = toWorldAxes(viewer.transform.position);
           state.pos.x += before.x - after.x;
           state.pos.z += before.z - after.z;
           input.head = after;
+        };
+        const dead = settings.deadzone / 100;
+        if (settings.turning === "SMOOTH" && Math.abs(stick) > dead)
+          turnBy(Math.sign(stick) * ((Math.abs(stick) - dead) / (1 - dead)) * settings.turnSpeed * SMOOTH_TURN * Math.min(dt, 0.05));
+        if (Math.abs(stick) < 0.3)
+          turnArmed = true;
+        else if (settings.turning === "SNAP" && turnArmed && Math.abs(stick) > 0.7) {
+          turnArmed = false;
+          turnBy(Math.sign(stick) * settings.snapAngle * Math.PI / 180);
           resetHands(state);
         }
       }
@@ -177,7 +217,7 @@ async function createGame(container, options) {
       input.hands[i] = grip ? toWorldAxes(grip.transform.position) : null;
     }
     const headAt = { x: state.pos.x + input.head.x, y: state.pos.y + input.head.y, z: state.pos.z + input.head.z };
-    if (!introActive && gates.update(dt, state.hands.map((h) => (h.init ? h.pos : null)), headAt)) playStep(metalStepSounds);
+    if (!introActive) playGateSounds(gates.update(dt, state.hands.map((h) => (h.init ? h.pos : null)), headAt));
     advancePlayer(introActive, state, input, boxesNear(headAt), dt, SPAWN, stepPlayer);
     // Every surface vibrates; metal blocks play the metal step sounds and
     // everything else plays the concrete ones, except blocks marked quiet in map.js.
@@ -188,15 +228,7 @@ async function createGame(container, options) {
       const feedback = contactFeedback(introActive, hand.touching, lastHandTouch[i], surface);
       if (feedback.sound === "metal") playStep(metalStepSounds);
       else if (feedback.sound === "concrete") playStep(stepSounds);
-      if (feedback.pulse) {
-        for (const source of frame.session.inputSources) {
-          const index = source.handedness === "left" ? 0 : source.handedness === "right" ? 1 : -1;
-          if (index !== i) continue;
-          const actuator = source.gamepad?.hapticActuators?.[0];
-          if (actuator) void actuator.pulse(0.5, 25).catch(() => {});
-          else if (source.gamepad?.vibrationActuator) void source.gamepad.vibrationActuator.playEffect("dual-rumble", { duration: 25, strongMagnitude: 0.5, weakMagnitude: 0.5 }).catch(() => {});
-        }
-      }
+      if (feedback.pulse) buzz(i, 0.5, 25);
       lastHandTouch[i] = introActive ? false : hand.touching;
     }
     rig.position.set(state.pos.x, state.pos.y, state.pos.z);
@@ -246,7 +278,7 @@ async function createGame(container, options) {
     }
   }
   function micLoudness() {
-    if (!mic) return 0;
+    if (!mic || !settings.mouth) return 0;
     mic.analyser.getFloatTimeDomainData(mic.samples);
     let sum = 0;
     for (const sample of mic.samples) sum += sample * sample;
@@ -273,20 +305,22 @@ async function createGame(container, options) {
       }
       return;
     }
-    const angle = 0.6 + Math.sin(t * 0.25) * 0.7;
     // Orbit in front of the monkey, looking back at it with the computer desk behind.
-    camera.position.set(SPAWN.x + Math.sin(angle) * 1.7, 1.15, SPAWN.z + 0.1 - Math.cos(angle) * 1.7);
-    camera.lookAt(SPAWN.x, 0.3, SPAWN.z + 0.25);
-    pose.headPos.set(SPAWN.x, player.bodyBottom + 0.01 + Math.sin(t * 2) * 0.008, SPAWN.z);
-    pose.headQuat.setFromEuler(new THREE3.Euler(0.05, Math.sin(t * 0.8) * 0.25, Math.sin(t * 0.6) * 0.12));
+    const away = SPAWN.yaw + Math.PI, angle = 0.35 + Math.sin(t * 0.25) * 0.6;
+    const spot = (target, right, up, back) => target.set(right, up, back).applyAxisAngle(UP2, away).add(tmp.set(SPAWN.x, SPAWN.y, SPAWN.z));
+    yawQuat.setFromAxisAngle(UP2, away);
+    spot(camera.position, Math.sin(angle) * 1.7, 1.15, -Math.cos(angle) * 1.7);
+    camera.lookAt(SPAWN.x, 0.36, SPAWN.z);
+    spot(pose.headPos, 0, player.bodyBottom + 0.01 + Math.sin(t * 2) * 0.008, 0);
+    pose.headQuat.setFromEuler(new THREE3.Euler(0.05, Math.sin(t * 0.8) * 0.25, Math.sin(t * 0.6) * 0.12)).premultiply(yawQuat);
     const left = handPoses[0];
-    left.pos.set(SPAWN.x - 0.32, 0.07, SPAWN.z - 0.24);
-    left.quat.setFromEuler(new THREE3.Euler(-0.5, 0, 0.2));
+    spot(left.pos, -0.32, 0.07, -0.24);
+    left.quat.setFromEuler(new THREE3.Euler(-0.5, 0, 0.2)).premultiply(yawQuat);
     left.curls = [0.6, 0.8, 0.9];
     const right = handPoses[1];
     const wave = Math.sin(t * 5) * 0.35;
-    right.pos.set(SPAWN.x + 0.4 + wave * 0.1, 0.85, SPAWN.z - 0.25);
-    right.quat.setFromEuler(new THREE3.Euler(1.2, -1.2, wave));
+    spot(right.pos, 0.4 + wave * 0.1, 0.85, -0.25);
+    right.quat.setFromEuler(new THREE3.Euler(1.2, -1.2, wave)).premultiply(yawQuat);
     right.curls = [
       0.5 + 0.5 * Math.sin(t * 2.2),
       0.5 + 0.5 * Math.sin(t * 2.2 + 1.2),
@@ -309,6 +343,7 @@ async function createGame(container, options) {
     player.setMouth(mouth);
     player.setHeadVisible(!inVR);
     player.setPose(pose);
+    if (!introActive) computer.update(Math.min(dt, 0.1), inVR || demoOverride ? readFingertips() : [null, null]);
     updateIntro();
     // True planar mirror: reflect the actual viewer across the glass, render
     // the actual room and monkey into the mirror texture, then draw the main view.
@@ -320,8 +355,8 @@ async function createGame(container, options) {
       camera.getWorldPosition(mirrorViewPos);
       camera.getWorldQuaternion(mirrorViewQuat);
     }
-    updateWorld(Math.min(dt, 0.1), pose.headPos);
-    if (mirror.inView(mirrorViewPos, mirrorViewQuat)) {
+    updateWorld(Math.min(dt, 0.1), pose.headPos, mirrorViewPos);
+    if (settings.mirror && mirror.inView(mirrorViewPos, mirrorViewQuat)) {
       mirror.update(mirrorViewPos, mirrorViewQuat, camera.projectionMatrix, camera.near, camera.far);
       // In VR the head is hidden from the player's own eyes, but it must be
       // visible in the mirror. Restore the main-view visibility before drawing.
@@ -370,12 +405,12 @@ async function createGame(container, options) {
   renderer.xr.addEventListener("sessionstart", onStart);
   renderer.xr.addEventListener("sessionend", onEnd);
   if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-    window.__gronk = { state, player, mirror, gates, boxesNear, startIntro, updateIntro,
+    window.__gronk = { state, player, mirror, gates, boxesNear, computer, settings, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
       stepVR, renderer, scene, rig, camera,
       mirrorTarget: mirror.target, mirrorCamera: mirror.camera,
-      get mouth() { return mouth; },
+      get mouth() { return mouth; }, get yaw() { return yaw; },
       setDemo(value) { demoOverride = value; },
     };
   }
@@ -392,6 +427,7 @@ async function createGame(container, options) {
     enableMic,
     setColor(color) {
       player.setColor(color);
+      computer.setColor(color);
     },
     dispose() {
       window.removeEventListener("resize", onResize);

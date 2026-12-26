@@ -1,15 +1,17 @@
 import { MONKEY_COLORS } from "./colors.js";
 import { createGame, isVRSupported } from "./game.js";
+import { change, settings } from "./settings.js";
 var container = document.getElementById("game");
 var menu = document.getElementById("menu");
 var swatches = document.getElementById("swatches");
 var notice = document.getElementById("no-vr");
 var startButton = document.getElementById("activate-vr");
-var color = MONKEY_COLORS[Math.floor(Math.random() * MONKEY_COLORS.length)].hex;
+var color = settings.color ?? MONKEY_COLORS[Math.floor(Math.random() * MONKEY_COLORS.length)].hex;
 var game;
 try {
  game = await createGame(container, {
   color,
+  onColorChange(hex) { color = hex; drawSwatches(); },
   onSessionChange(active) {
     menu.style.display = active ? "none" : "";
   }
@@ -32,6 +34,7 @@ function drawSwatches() {
     button.style.backgroundColor = option.hex;
     button.onclick = () => {
       color = option.hex;
+      change("color", color);
       game?.setColor(color);
       drawSwatches();
     };

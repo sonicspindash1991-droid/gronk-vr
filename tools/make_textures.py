@@ -126,8 +126,5 @@ g = mix(g, np.array([0.37, 0.27, 0.22]), runs * 0.7)
 g *= (0.86 + 0.28 * noise(2.5))[..., None]
 save("rusty_steel", g)
 
-# ---- Woven mat ----
-yy, xx = np.mgrid[0:N, 0:N]
-weave = 0.82 + 0.18 * np.sin(xx * 2 * np.pi / 16) * np.sin(yy * 2 * np.pi / 16)
-save("weave", (np.ones((N, N, 3)) * (weave * (0.85 + 0.3 * noise(30)))[..., None])[:512, :512])
+
 print("textures written")

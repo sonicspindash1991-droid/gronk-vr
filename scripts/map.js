@@ -3,12 +3,12 @@
 //                       [ SHOP - closed ]
 //                    +---------------------+
 //                    |   game-mode hall    |        four WIP podiums
-//   +----------------+--  opening -- window+
-//   |  fan art room        lobby           |        spawn = computer, bottom right
-//   |        door --+   windows     desk  *|
-//   +-------|       +-----====----====-----+
-//           | ramp  |  service bay (3 m lower, grating walkway under the windows)
-//   hall ---+       +-------- gate --------+
+//   +----------------+--- opening - window-+
+//   |  fan art  wing |     lobby    |  den |        spawn = computer, in the den on the east side
+//   |  room     stair|    (tall)    | desk*|        lofts over the wing and the den, catwalk between them
+//   +-------|    | | +== window ====+------+
+//           |    | |     lower room        |        3 m lower: two vats, walkways, a ramp up to them
+//   hall ---+    +--------- door ----------+
 //    |  \________ service passage __/
 //   storage
 //
@@ -20,8 +20,11 @@ import { carve } from "./level.js";
 const rad = (degrees) => (degrees * Math.PI) / 180;
 
 // The player starts at the computer, facing it.
-export const SPAWN = { x: 7.1, y: 0, z: 7.3, yaw: Math.PI };
-export const MIRROR = { x: 3.3, z: 12.47, width: 1.9, height: 2.3 };
+export const SPAWN = { x: 8.05, y: 0, z: 7.4, yaw: -Math.PI / 2 };
+// The mirror hangs in the fan art room. facing: 1 = looks south (+z), -1 = looks north.
+export const MIRROR = { x: -19.7, z: 0.05, width: 2.6, height: 2.3, facing: 1 };
+// Where the keys of the computer are. The desk itself is under "Den" further down.
+export const KEYBOARD = { pos: [8.93, 0.405, 7.45], yaw: -Math.PI / 2, tilt: 0.17 };
 
 // ================= Rooms =================
 const WARM = [0.29, 0.22, 0.148], DIM = [0.185, 0.17, 0.15], GREY = [0.195, 0.205, 0.215], COOL = [0.2, 0.232, 0.272];
@@ -34,10 +37,12 @@ const room = (zone, x, y, z, look, extra) => ROOMS.push({ zone, box: [x, y, z], 
 const fill = (x, y, z, look = {}) => ROOMS.push({ fill: true, box: [x, y, z], ...look });
 const boards = { skirting: "skirting" };
 
-// Lobby. The desk stands against the wall that juts out at z = 9.5.
-room("lobby", [-12, 10], [0, 4.25], [0, 9.5], warm, { ambient: WARM, ...boards });
-room("lobby", [-12, 4.5], [0, 4.25], [9.5, 12.5], warm, { ambient: WARM, ...boards });
-room("lobby", [-11.5, -6], [0, 3.5], [-1.25, 0], warm, { ambient: WARM, ...boards });          // alcove: counter, generator, statue
+// Lobby: a tall bare hall with a low wing on each side and a loft above each wing.
+const HALL = [0.158, 0.14, 0.114], LOFT = 3.75;
+for (const [x, top] of [[[-7, 5], 6.5], [[5, 10], 3.25], [[-11.5, -7], 3.25]]) room("lobby", x, [0, top], [0, 12.5], warm, { ambient: HALL, ...boards });
+room("lobby", [5, 10], [LOFT, 6.5], [3, 12.5], warm, { ambient: HALL, ...boards });
+room("lobby", [-11.5, -7], [LOFT, 6.5], [0, 12.5], warm, { ambient: HALL, ...boards });
+room("lobby", [-12, -11.5], [0, 3], [0.5, 7.5], warm);                                         // way through to the fan art room
 // Fan art room, open to the lobby.
 room("fan", [-24, -12], [0, 3.5], [0, 8], warm, { ambient: [0.24, 0.195, 0.14], ...boards });
 // Tall game-mode hall behind the lobby.
@@ -45,44 +50,47 @@ room("game", [-5.5, 10], [0, 7], [-12.5, -0.5], warm, { ambient: DIM, ...boards 
 room("game", [-2.5, 2.5], [0, 3.5], [-0.5, 0], warm);                                          // opening
 room("game", [3.75, 8.75], [0.5, 3.25], [-0.5, 0], warm);                                      // window
 room("game", [-2, 2], [0, 3.25], [-13.25, -12.5], warm);                                       // shop doorway (blocked)
-// Lobby windows over the service bay.
-room("lobby", [-2.5, 2], [0.25, 3.25], [12.5, 13], warm);
-room("lobby", [-8.5, -4], [0.25, 3.25], [12.5, 13], warm);
+// The big window over the lower room, and the ramp down to it.
+room("lobby", [-5, 4], [0.5, 3.5], [12.5, 13], warm);
+room("lobby", [-11, -9], [FLOOR, 0], [8.5, 12.5], warm);
+room("lobby", [-11, -9], [FLOOR, 1.5], [12.5, 13], warm);
 // Corridor: ramp down from the fan art room, then a right turn to a loading dock.
 room("fan", [-18.5, -15.5], [0, 2.75], [8, 8.5], warm);
-room("hall", [-18.5, -15.5], [DOCK, 2.75], [8.5, 15.5], warm, { ambient: [0.3, 0.27, 0.22] });
-room("hall", [-25, -15], [DOCK, 2.75], [15.5, 19.5], { ...warm }, { ambient: COOL });
-room("hall", [-25, -21], [DOCK, 2.75], [19.5, 20.25], { ...warm }, { ambient: COOL });         // the wall steps back for the pipe
+room("corridor", [-18.5, -15.5], [DOCK, 2.75], [8.5, 15.5], warm, { ambient: [0.3, 0.27, 0.22] });
+room("corridor", [-25, -15], [DOCK, 2.75], [15.5, 19.5], { ...warm }, { ambient: COOL });
+room("corridor", [-25, -21], [DOCK, 2.75], [19.5, 20.25], { ...warm }, { ambient: COOL });         // the wall steps back for the pipe
 // Main hall and the storage room behind it.
 room("hall", [-41, -25], [FLOOR, 3.75], [9.5, 27.5], cold, { ambient: COOL, ...boards });
 room("hall", [-41.5, -41], [FLOOR, -0.25], [21, 24], cold);
 room("hall", [-41.5, -41], [FLOOR, -0.25], [11.5, 14.5], cold);
 room("hall", [-50, -41.5], [FLOOR, 1.25], [10.5, 26], cold, { ambient: [0.2, 0.225, 0.26], ...boards });
-// Service passage from the hall to the bay's south gate.
-room("bay", [-25, 0], [FLOOR, -0.25], [24.25, 27.25], cold, { ambient: [0.2, 0.215, 0.235], ...boards });
-// Service bay under the lobby windows.
-room("bay", [-9.5, 10], [FLOOR, 4.25], [13, 23], cold, { ambient: GREY, ...boards });
+// Service passage from the hall to the lower room's gate.
+room("passage", [-25, 0], [FLOOR, -0.25], [24.25, 27.25], cold, { ambient: [0.2, 0.215, 0.235], ...boards });
+// Lower room, behind the lobby window.
+room("bay", [-11.5, 10], [FLOOR, 5], [13, 23], cold, { ambient: [0.172, 0.18, 0.19], ...boards });
 
-// Pillar, piers and ceiling beams.
-fill([2.5, 3.5], [0, 4.25], [4, 5]);
-fill([2.5, 3.5], [3.5, 4.25], [0, 9.5]);
-fill([-3.75, -2.75], [3.5, 4.25], [0, 12.5]);
-fill([-3.75, -2.5], [0, 4.25], [0, 0.5]);
-fill([2.5, 3.75], [0, 4.25], [0, 0.5]);
+// Solid landing where the ramp meets the walkway.
+fill([8, 10], [FLOOR, 0], [21, 23], { floor: "concrete" });
+// Piers, the central pillar, beams, and the low wall beside the ramp.
+for (const x of [5, -7.5]) for (const z of [3.75, 8.75]) fill([x, x + 0.5], [0, LOFT], [z, z + 0.75]);
+fill([-1.75, -0.75], [0, 6.5], [5.75, 6.75]);
+for (const z of [2.25, 9]) fill([-11.5, 10], [5.9, 6.5], [z, z + 0.5]);
+fill([-9, -8.75], [0, 0.5], [8.5, 12.5]);
 fill([-12.5, -12], [3, 3.5], [0, 8]);
-fill([-9.5, -8.5], [FLOOR, 4.25], [14.5, 23]);                                                  // the west gate's wall
-for (const z of [19, 21.25]) {
-  fill([-8.5, 10], [3.5, 4.25], [z, z + 0.5]);
-  fill([-8.5, -8], [FLOOR, 4.25], [z, z + 0.5]);
-}
+for (const x of [-6, 3]) fill([x, x + 0.5], [4.5, 5], [13, 23]);
 for (const x of [-31, -36]) fill([x, x + 0.5], [3, 3.75], [9.5, 27.5]);
 fill([-27.5, -25], [FLOOR, DOCK], [15.5, 20.25], { floor: "concrete" });                       // loading dock
-// Gate recesses and the store cupboard behind the west gate (cut last, through the walls above).
-room("bay", [-3.5, -0.5], [FLOOR, -0.25], [23, 24.25], cold);
-room("bay", [-9.75, -8.5], [FLOOR, -0.25], [15, 17.5], cold);
-room("bay", [-12.75, -9.75], [FLOOR, -0.25], [14.5, 18], cold, { ambient: [0.2, 0.21, 0.225], ...boards });
+room("doorway", [-3.5, -0.5], [FLOOR, -0.5], [23, 24.25], cold);                                    // gate of the lower room
 
 export const LEVEL = carve(ROOMS);
+// Which areas can be seen from each area; the rest is not drawn. The gate counts as open: you can see through its lattice.
+// Moved a wall or added an opening? Check this list, or part of the map may be missing from view.
+export const VIEWS = {
+  lobby: ["lobby", "fan", "game", "bay", "corridor", "doorway", "passage"], game: ["game", "lobby", "fan", "bay", "corridor", "doorway", "passage"],
+  fan: ["fan", "lobby", "game", "bay", "corridor", "doorway"], bay: ["bay", "lobby", "fan", "game", "doorway", "passage"],
+  corridor: ["corridor", "fan", "lobby", "game", "hall", "passage"], hall: ["hall", "corridor", "passage", "doorway"],
+  passage: ["passage", "hall", "doorway", "bay", "lobby", "game"], doorway: ["doorway", "passage", "hall", "bay", "lobby", "game"]
+};
 
 // ================= Building blocks =================
 export const BLOCKS = [];      // plain boxes: { centre, size, material, pitch }
@@ -110,21 +118,22 @@ const shelf = (w, d, decks) => [
 ];
 const drum = [[0, 0.45, 0, 0.6, 0.9, 0.36], [0, 0.45, 0, 0.36, 0.9, 0.6]];
 const SHAPES = {
-  computer: [[0, 0.43, 0.13, 0.86, 0.66, 0.2], [0, 0.42, -0.17, 0.66, 0.5, 0.46]], keyboard: [[0, 0.045, 0, 1.0, 0.09, 0.4]],
-  desk_lantern: [[0, 0.2, 0, 0.26, 0.4, 0.26]], wall_lantern: [[0, -0.1, 0.22, 0.3, 0.42, 0.3]],
+  computer: [[0, 0.43, 0.13, 0.86, 0.66, 0.2], [0, 0.42, -0.17, 0.66, 0.5, 0.46]], keyboard: [[0, 0.01, 0, 1.5, 0.03, 0.42]],
+  desk_lamp: [[0, 0.26, 0, 0.12, 0.52, 0.14]],
+  vat: [[0, 1.0, 0, 2.7, 2.0, 1.12], [0, 1.0, 0, 1.12, 2.0, 2.7], [0, 1.0, 0, 1.92, 2.0, 1.92],
+    ...[-1, 1].flatMap((s) => [[s * 1.33, 2.15, 0, 0.17, 0.3, 1.1], [0, 2.15, s * 1.33, 1.1, 0.3, 0.17], ...[-1, 1].flatMap((t) => [[s * 1.08, 2.15, t * 0.76, 0.26, 0.3, 0.42], [s * 0.76, 2.15, t * 1.08, 0.42, 0.3, 0.26]])])],
+  wall_lantern: [[0, -0.1, 0.22, 0.3, 0.42, 0.3]],
   podium: [[0, 0.25, 0, 2.2, 0.5, 1.0], [0, 0.25, 0, 1.0, 0.5, 2.2], [0, 0.25, 0, 1.72, 0.5, 1.72], [0, 0.33, 0, 1.6, 0.66, 0.8], [0, 0.33, 0, 0.8, 0.66, 1.6], [0, 0.33, 0, 1.26, 0.66, 1.26]],
   podium_lamp: [[0, 0.12, 0, 1.5, 0.24, 1.5]],
   rack: shelf(2.75, 1.0, [0.18, 1.18, 2.18]), pallet: [[0, 0.075, 0, 1.1, 0.15, 1.1]], barrel: drum,
-  chest: [[0, 0.36, 0, 1.42, 0.72, 0.8]], cabinet: [[0, 1.05, 0, 1.5, 2.1, 0.78]], generator: [[0, 0.98, 0, 1.56, 1.96, 1.0]],
-  statue: [[0, 0.37, 0, 0.96, 0.74, 0.96], [0, 0.98, 0, 0.72, 0.5, 0.42], [0, 1.4, 0, 0.6, 0.36, 0.6]],
-  planter: [[0, 0.32, 0, 0.74, 0.64, 0.74]], counter: [[0, 0.335, 0, 2.62, 0.67, 0.74]],
+  chest: [[0, 0.36, 0, 1.42, 0.72, 0.8]], cabinet: [[0, 1.05, 0, 1.5, 2.1, 0.78]],
   door: [[0, 1.08, 0.04, 1.16, 2.18, 0.1]], shop_front: [[0, 1.62, 0, 4.0, 3.25, 0.46]], barrier: [[0, 0.42, 0.03, 1.75, 0.84, 0.3]],
   shop_letters: [[0, 0, 0.07, 2.9, 0.6, 0.14]],
   forklift: [[0, 0.5, -0.3, 1.2, 0.96, 1.75], [0, 2.0, -0.3, 1.02, 0.1, 1.0], [0, 1.1, 0.62, 0.8, 2.2, 0.16], [0, 0.07, 1.22, 0.62, 0.06, 1.1],
     [0.48, 1.4, 0.2, 0.08, 1.2, 0.08], [-0.48, 1.4, 0.2, 0.08, 1.2, 0.08], [0.48, 1.4, -0.78, 0.08, 1.2, 0.08], [-0.48, 1.4, -0.78, 0.08, 1.2, 0.08]],
-  container: [[0, 1.225, 0, 2.4, 2.45, 5.0]], gate_button: [], wall_light: [], ceiling_light: [], spotlight: [], door_signal: [], display_card: [], fanart_letters: []
+  container: [[0, 1.225, 0, 2.4, 2.45, 5.0]], gate_button: [], wall_light: [], ceiling_light: [], spotlight: [], door_signal: [], fanart_letters: []
 };
-const SOFT_PROPS = ["statue", "planter", "keyboard", "computer"]; // these play the normal step sound; other models sound like metal
+const SOFT_PROPS = ["keyboard", "computer"]; // these play the normal step sound; other models sound like metal
 // Place a model. yaw is in degrees: 0 faces south (+z), 90 east, 180 north, -90 west.
 export function prop(model, x, y, z, yaw = 0, options = {}) {
   const scale = options.scale ?? 1;
@@ -181,11 +190,6 @@ function wallLantern(face, x, y, z, power = 2.6) {
   prop("wall_lantern", x, y, z, yaw);
   glow(x + dx * 0.34, y - 0.1, z + dz * 0.34, LANTERN, power, 6);
 }
-function wallLight(face, x, y, z, power = 1.6) {
-  const [dx, dz, yaw] = OUT[face];
-  prop("wall_light", x, y, z, yaw);
-  glow(x + dx * 0.4, y, z + dz * 0.4, COOL_LIGHT, power, 7);
-}
 // A picture on a wall in a dark frame. (x, y, z) = the centre, on the wall.
 function sign(picture, face, x, y, z, w, h, options = {}) {
   const [dx, dz] = OUT[face], along = dx !== 0, frame = options.frame ?? 0.07, depth = options.depth ?? 0.07;
@@ -207,49 +211,43 @@ function ramp(x, zHigh, yHigh, zLow, yLow) {
   RAMPS.push({ x, zHigh, yHigh, zLow, yLow, pitch });
 }
 // Black and yellow stripes painted on the floor or a wall.
-const stripes = (centre, size) => block(centre, size, "hazard", false);
+const stripes = (centre, size, shift = 0) => block(centre, size, "hazard", false, { shift }); // shift slides the pattern along, in metres
 
 // ================= Lobby =================
-for (const [x, z] of [[6.4, 2.6], [6.4, 6.8], [-0.1, 2.6], [-0.1, 7.2], [-7.6, 3.2], [-7.6, 8.6]]) panel(x, 4.25, z, 7.2);
-block([3, 0.17, 4.5], [1.16, 0.34, 1.16], "skirting");                                          // pillar plinth
-// The computer desk (spawn).
-block([7.1, 0.46, 9.04], [4.6, 0.08, 0.92], "desk");
-block([7.1, 0.21, 9.14], [4.44, 0.42, 0.68], "skirting");
-prop("computer", 7.1, 0.5, 9.0, 180);
-prop("keyboard", 7.05, 0.5, 8.76, 180, { scale: 0.62 });
-prop("desk_lantern", 5.75, 0.5, 9.1, 12);
-glow(5.75, 0.95, 8.95, LANTERN, 2.2, 6);
-sign("logo", "-z", 7.1, 2.75, 9.5, 3.6, 1.36, { material: "dark" });
-glow(7.1, 3.7, 8.7, "#fff0d8", 0.9, 4);
-// Walls and corners.
-sign("leaderboard", "-x", 10, 1.65, 4.6, 2.5, 1.55);
-for (let i = 0; i < 6; i++) block([9.95, 0.72, 3.6 + i * 0.4], [0.1, 0.12, 0.3], "steel", false);
-barrel(9.4, 0, 0.75, "redpaint");
-prop("chest", 9.45, 0, 7.6, -90);
-sign("poll", "+x", -12, 1.95, 10.25, 2.8, 1.45);
-for (const z of [9.5, 11]) block([-11.95, 2.76, z], [0.06, 0.12, 0.12], "black", false);
-prop("planter", -11.35, 0, 11.85);
-prop("planter", -9.5, 0, 12.0, 70);
-block([6.2, 0.008, 3.9], [3.4, 0.016, 3.0], "mat_edge", false);
-block([6.2, 0.014, 3.9], [3.1, 0.016, 2.7], "mat", false);
-// Alcove on the north side.
-pipe([[-11.5, 2.85, -0.86], [-6, 2.85, -0.86]], 0.26, "rust", { wall: [0, 0, -1], reach: 0.39, spacing: 2.0 });
-prop("counter", -10.15, 0, -0.72);
-for (const [x, card] of [[-11.05, "card_green"], [-10.45, "card_grey"], [-9.85, "card_pink"], [-9.25, "card_dark"]]) prop("display_card", x, 0.67, -0.68, 0, { paint: card });
-prop("generator", -8.0, 0, -0.7, 0, { paint: "greenpaint" });
-prop("statue", -6.62, 0, -0.62, -8);
-glow(-9.2, 2.2, 0.2, WARM_LIGHT, 1.4, 5);
-// Frosted-window frames: clear glass, slim dark frames.
+for (const [x, z, power] of [[-4.4, 5.9, 9], [2.2, 5.9, 9], [-1.2, 11, 6], [-1.2, 1.1, 4.5]]) panel(x, 6.5, z, power);
+for (const [x, z] of [[7.5, 2], [7.5, 11], [-9.2, 3.4], [-8, 10.2]]) panel(x, 3.25, z, 2.1);
+panel(7.7, 6.5, 6.5, 5); panel(-9.3, 6.5, 6.5, 5);
+sign("logo", "+z", 0, 4.75, 0, 4.0, 1.51, { material: "dark" });
+sign("poll", "+z", -9.25, 1.8, 0, 2.8, 1.45);
+// Den: the computer (spawn).
+block([9.3, 0.325, 7.4], [1.4, 0.07, 4.0], "desk");
+block([9.4, 0.145, 7.4], [1.2, 0.29, 3.8], "skirting");
+prop("computer", 9.6, 0.36, 7.25, -90, { scale: 0.7 });
+prop("keyboard", ...KEYBOARD.pos, -90, { tilt: KEYBOARD.tilt });
+prop("desk_lamp", 9.6, 0.36, 8.75, -125, { paint: "greypaint" });
+glow(9.4, 0.9, 8.5, LANTERN, 4.6, 7);
+sign("leaderboard", "-x", 10, 1.75, 2.5, 2.5, 1.55);
+prop("cabinet", 9.6, 0, 10.8, -90, { paint: "greypaint" });
+// Ways up: stacked crates to the west loft, then the catwalk across to the east loft.
+crate(-5.15, 0, 3.0, 0.9, 8); crate(-5.95, 0, 2.0, 0.95, -5); crate(-5.95, 0.95, 2.0, 0.92, 6);
+for (const [i, turn] of [4, -7, 3].entries()) crate(-6.3, i * 0.94, 0.65, 0.94, turn);
+crate(9.3, LOFT, 11.7, 0.95, 7); crate(8.25, LOFT, 11.85, 0.7, -12); prop("chest", -10.9, LOFT, 9.0, 90);
+barrel(-7.7, 0, 11.9, "bluepaint");
+// Ramp down to the lower room.
+ramp([-11, -9], 8.5, 0, 15.5, FLOOR);
+sign("lower", "-z", -10, 2.35, 12.5, 1.7, 0.42);
+// Windows: clear glass in frames.
 export const PANES = [
-  { x: [-2.5, 2], y: [0.25, 3.25], z: 12.86 }, { x: [-8.5, -4], y: [0.25, 3.25], z: 12.86 }, { x: [3.75, 8.75], y: [0.5, 3.25], z: -0.3 }
+  { x: [-5, 4], y: [0.5, 3.5], z: 12.86, frame: "dark", bars: [-0.5] }, { x: [3.75, 8.75], y: [0.5, 3.25], z: -0.3, frame: "dark", bars: [] }
 ];
-for (const { x, y, z } of PANES) {
+for (const { x, y, z, frame, bars } of PANES) {
   const xc = (x[0] + x[1]) / 2, yc = (y[0] + y[1]) / 2, w = x[1] - x[0], h = y[1] - y[0];
   solid([xc, yc, z], [w, h, 0.06], { quiet: true });
   for (const s of [-1, 1]) {
-    block([xc, yc + s * (h / 2 - 0.035), z], [w, 0.07, 0.12], "dark", false);
-    block([xc + s * (w / 2 - 0.035), yc, z], [0.07, h, 0.12], "dark", false);
+    block([xc, yc + s * (h / 2 - 0.035), z], [w, 0.07, 0.12], frame, false);
+    block([xc + s * (w / 2 - 0.035), yc, z], [0.07, h, 0.12], frame, false);
   }
+  for (const at of bars) block([at, yc, z], [0.12, h, 0.14], frame, false);
 }
 
 // ================= Fan art room =================
@@ -259,8 +257,7 @@ block([-23.95, 2.96, 4], [0.1, 0.42, 2.5], "dark", false);
 prop("fanart_letters", -23.9, 2.97, 4, 90);
 sign("yourart", "+x", -23.88, 0.36, 4, 1.5, 0.22, { frame: 0.03, depth: 0.05, solid: false });
 prop("door", -22.7, 0, 0, 0, { paint: "doorpaint" });
-sign("matrix", "+z", -19.7, 1.5, 0, 2.9, 1.9);
-pipe([[-24, 2.95, 0.42], [-12.5, 2.95, 0.42]], 0.22, "greenpaint", { wall: [0, 0, -1], reach: 0.42, spacing: 2.7 });
+pipe([[-24, 2.95, 0.42], [-12.9, 2.95, 0.42], [-12.9, 3.5, 0.42]], 0.22, "greenpaint", { wall: [0, 0, -1], reach: 0.42, spacing: 2.7 });
 stockedRack(-15.9, 0, 0.72, 0, 1, true);
 stockedRack(-21.6, 0, 7.38, 180, 2);
 crate(-23.45, 0, 7.4, 0.85, 3); crate(-23.45, 0.85, 7.42, 0.7, -9);
@@ -338,61 +335,46 @@ crate(-49.2, FLOOR, 12.0, 1.0, 5); barrel(-48.1, FLOOR, 11.2, "rust"); barrel(-4
 
 // ================= Service passage =================
 for (const x of [-21.5, -14.5, -7.5]) panel(x, -0.25, 25.75, 1.9, true);
-pipe([[-25, -0.75, 26.95], [0, -0.75, 26.95]], 0.17, "rust", { wall: [0, 0, 1], reach: 0.3, spacing: 4.1 });
+pipe([[-24.5, -0.25, 26.95], [-24.5, -0.75, 26.95], [0, -0.75, 26.95]], 0.17, "rust", { wall: [0, 0, 1], reach: 0.3, spacing: 4.1 });
 prop("pallet", -18.6, FLOOR, 24.95, 0); crate(-18.6, FLOOR + 0.15, 24.95, 0.8, -6);
 crate(-11.2, FLOOR, 26.6, 0.9, 7); barrel(-10.2, FLOOR, 26.7, "bluepaint");
 crate(-0.6, FLOOR, 26.6, 1.0, -4); barrel(-0.45, FLOOR, 25.4, "redpaint"); barrel(-0.5, FLOOR, 24.7, "rust");
 
-// ================= Service bay =================
-for (const x of [-5.4, 0.6, 6.6]) { panel(x, 4.25, 16.6, 5.4, true); panel(x, 4.25, 20.4, 3.6, true); }
-// Grating walkway level with the windows. Climb the crates at the east end to reach it.
-export const WALKWAY = { x: [-9.5, 5.5], z: [13, 15.25], top: 0 };
-{
-  const { x, z, top } = WALKWAY, xc = (x[0] + x[1]) / 2, zc = (z[0] + z[1]) / 2, w = x[1] - x[0], d = z[1] - z[0];
+// ================= Lower room =================
+for (const [x, z, power] of [[-7.6, 15.6, 6], [-1, 15.6, 7], [6.4, 15.6, 6], [-4.4, 20.2, 6], [6.4, 20.2, 6]]) panel(x, 5, z, power, true);
+for (const [x, paint, turn] of [[-5.3, "greypaint", -10], [-2.1, "rust", 15]]) prop("vat", x, FLOOR, 15.1, turn, { paint });
+pipe([[-11.1, 3.4, 13], [-11.1, 3.4, 23]], 0.26, "rust", { wall: [-1, 0, 0], reach: 0.4, spacing: 3.2 });
+// Grating walkways: the catwalk in the lobby, one along the south wall, one across to the window. The ramp leads up to them.
+ramp([8, 10], 21, 0, 14.5, FLOOR);
+export const WALKWAYS = [{ x: [-7, 5], z: [10.3, 11.5], top: LOFT }, { x: [-9, 8], z: [21, 23], top: 0 }, { x: [1.75, 3.25], z: [13, 21], top: 0 }];
+for (const { x, z, top } of WALKWAYS) {
+  const xc = (x[0] + x[1]) / 2, zc = (z[0] + z[1]) / 2, w = x[1] - x[0], d = z[1] - z[0], wide = w > d;
   solid([xc, top - 0.06, zc], [w, 0.12, d], { metal: true, grating: true });
   for (const at of [z[0] + 0.05, z[1] - 0.05]) block([xc, top - 0.1, at], [w, 0.2, 0.1], "black", false);
   for (const at of [x[0] + 0.05, x[1] - 0.05]) block([at, top - 0.1, zc], [0.1, 0.2, d - 0.2], "black", false);
-  for (let at = x[0] + 1.5; at < x[1] - 0.5; at += 1.5) block([at, top - 0.12, zc], [0.06, 0.1, d - 0.2], "black", false);
-  for (const at of [-5.3, -1.7, 1.9, 5.4]) {
-    block([at, (FLOOR + top - 0.2) / 2, z[1] - 0.09], [0.13, top - 0.2 - FLOOR, 0.13], "black");
-    block([at, FLOOR + 0.015, z[1] - 0.09], [0.34, 0.03, 0.34], "black", false);
-  }
+  const n = Math.floor((wide ? w : d) / 1.5);
+  for (let i = 1; i < n; i++) wide ? block([x[0] + (w * i) / n, top - 0.12, zc], [0.06, 0.1, d - 0.2], "black", false) : block([xc, top - 0.12, z[0] + (d * i) / n], [w - 0.2, 0.1, 0.06], "black", false);
 }
-crate(6.05, FLOOR, 13.9, 0.9, 0); crate(6.05, FLOOR + 0.9, 13.9, 0.9, 2); crate(6.05, FLOOR + 1.8, 13.9, 0.8, -4);
-crate(7.05, FLOOR, 13.95, 0.95, -3); crate(7.05, FLOOR + 0.95, 13.95, 0.85, 5);
-crate(8.05, FLOOR, 13.9, 0.9, 4); crate(8.9, FLOOR, 14.0, 0.5, 12);
-crate(-1.9, FLOOR, 14.0, 0.9, 3); crate(-3.4, FLOOR, 13.9, 0.95, -5); crate(-3.4, FLOOR + 0.95, 13.9, 0.85, 4);
-prop("pallet", -7.6, FLOOR, 13.95, 4); prop("pallet", -7.6, FLOOR + 0.15, 13.95, -3); prop("pallet", -7.6, FLOOR + 0.3, 13.95, 2);
-// Pipes on the south wall, red standpipe by the west gate.
-pipe([[10, 2.65, 22.62], [-5.8, 2.65, 22.62]], 0.2, "bluepaint", { wall: [0, 0, 1], reach: 0.38, spacing: 3.3, capEnd: true });
-pipe([[10, 1.75, 22.5], [-8, 1.75, 22.5]], 0.3, "rust", { wall: [0, 0, 1], reach: 0.5, spacing: 2.9 });
-pipe([[-7.7, FLOOR, 18.4], [-7.7, 0.55, 18.4], [-8.5, 0.55, 18.4]], 0.3, "redpaint", { spacing: 1.7 });
-wallLight("+x", -8.5, 0.35, 16.25); wallLight("+x", -8.5, 0.35, 20.4);
-stockedRack(1.6, FLOOR, 22.35, 180, 1); stockedRack(-6.05, FLOOR, 22.35, 180, 2, true); stockedRack(6.4, FLOOR, 22.35, 180, 3);
-crate(-7.3, FLOOR, 21.0, 0.8, 5); crate(-7.3, FLOOR + 0.8, 21.0, 0.65, -8);
-crate(4.0, FLOOR, 22.3, 1.0, 5); crate(4.0, FLOOR + 1.0, 22.3, 0.75, -9);
-crate(9.3, FLOOR, 21.9, 1.0, -4); crate(9.35, FLOOR, 20.7, 0.8, 8);
-barrel(-7.4, FLOOR, 19.6, "bluepaint"); barrel(-6.7, FLOOR, 19.35, "redpaint"); barrel(-6.75, FLOOR, 18.6, "greypaint");
-fallenBarrel(-5.6, FLOOR, 17.6, "yellowpaint", 60);
-barrel(9.4, FLOOR, 16.6, "redpaint"); barrel(9.35, FLOOR, 17.35, "rust");
-// Cupboard behind the west gate.
-panel(-11.4, -0.25, 16.25, 1.5, true);
-crate(-12.2, FLOOR, 15.1, 0.8, 4); crate(-12.2, FLOOR, 17.4, 0.9, -7); crate(-12.25, FLOOR + 0.9, 17.4, 0.65, 10); barrel(-12.35, FLOOR, 16.2, "yellowpaint");
+for (const [x, z] of [[-8.9, 21.1], [-4.6, 21.1], [0, 21.1], [6.9, 21.1], [1.85, 17.2], [3.15, 17.2]]) {
+  block([x, (FLOOR - 0.2) / 2, z], [0.13, -0.2 - FLOOR, 0.13], "black");
+  block([x, FLOOR + 0.015, z], [0.34, 0.03, 0.34], "black", false);
+}
+stockedRack(4.4, FLOOR, 22.35, 180, 1, true);
+crate(-10.8, FLOOR, 22.2, 1.0, 5); crate(-10.75, FLOOR + 1, 22.2, 0.75, -9); crate(-9.6, FLOOR, 22.3, 0.8, 12);
+barrel(6.9, FLOOR, 13.6, "bluepaint"); barrel(6.2, FLOOR, 13.55, "rust", 40);
 
 // ================= Sliding gates =================
 // Touch the green button on either side to open or close one. width runs along the wall.
 function gate(id, x, z, yaw, width, buttons) {
-  const height = 2.75, along = yaw === 0;
+  const height = 2.5, along = yaw === 0;
   const box = { centre: { x, y: FLOOR + height / 2, z }, half: { x: along ? width / 2 : 0.06, y: height / 2, z: along ? 0.06 : width / 2 } };
   GATES.push({ id, x, y: FLOOR, z, yaw: rad(yaw), width, height, box, buttons: buttons.map(([face, bx, by, bz]) => ({ face, x: bx, y: by, z: bz })) });
   for (const [face, bx, by, bz] of buttons) prop("gate_button", bx, by, bz, OUT[face][2], { paint: "green_light", shape: [[0, 0, 0.035, 0.2, 0.26, 0.07]] });
 }
 gate("south", -2, 24.05, 0, 3, [["+x", -3.5, FLOOR + 1.15, 23.45], ["+z", -4.0, FLOOR + 1.15, 24.25]]);
-gate("west", -9.45, 16.25, 90, 2.5, [["+z", -8.9, FLOOR + 1.15, 15], ["-x", -9.75, FLOOR + 1.15, 14.75]]);
-glow(-2, -0.55, 23.4, COOL_LIGHT, 1.3, 5);
-block([-2, -0.29, 23.4], [1.3, 0.08, 0.3], "black", false); block([-2, -0.335, 23.4], [1.2, 0.02, 0.2], "light", false);
-stripes([-2, -0.1, 22.985], [3.1, 0.3, 0.03]);
-stripes([-8.485, -0.1, 16.25], [0.03, 0.3, 2.6]);
+glow(-2, -0.8, 23.4, COOL_LIGHT, 1.6, 5);
+block([-2, -0.54, 23.4], [1.3, 0.08, 0.3], "black", false); block([-2, -0.585, 23.4], [1.2, 0.02, 0.2], "light", false);
+for (const [y, shift] of [[-0.425, 0], [-0.285, 0.21]]) stripes([-2, y, 22.985], [3.1, 0.14, 0.03], shift);
 
 // ================= Collision boxes =================
 function toBox({ centre: [x, y, z], size: [sx, sy, sz], pitch = 0 }) {
