@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gronk - map viewer</title>
+<link rel="icon" href="./favicon.png" type="image/png">
+<!--
+  Fly around the map on a PC, without a headset. For looking only: no monkey, no gravity, no walls.
+  It shows the same map as the game (scripts/map.js), so refresh this page after changing the map.
+  Like the game, it needs a web address (https:// or localhost), not a file opened straight off a disk.
+-->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f14; }
+  canvas { display: block; cursor: crosshair; }
+  #help, #where, #status { position: fixed; color: #eee; background: rgba(0, 0, 0, .6); border-radius: 8px;
+    font: 14px/1.6 Consolas, "Courier New", monospace; pointer-events: none; }
+  #help { left: 12px; top: 12px; padding: 10px 14px; }
+  #where { left: 12px; bottom: 12px; padding: 4px 12px; }
+  #status { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 16px 24px; max-width: 34em; font-size: 16px; white-space: pre-line; }
+  b { color: #ffd21f; }
+  [hidden] { display: none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js", "three/addons/loaders/OBJLoader.js": "./vendor/obj-loader.js" } }
+</script>
+</head>
+<body>
+<div id="help">
+  <b>W A S D</b> move<br>
+  <b>Q / E</b> up / down<br>
+  <b>Mouse</b> look (click first, Esc to let go)<br>
+  <b>Arrows</b> look<br>
+  <b>F</b> press the door button (lower room)<br>
+  <b>Shift</b> faster &nbsp; <b>R</b> back to spawn &nbsp; <b>H</b> hide this
+</div>
+<div id="where" hidden></div>
+<div id="status">Loading the map…</div>
+<script>
+  if (location.protocol === "file:") document.getElementById("status").textContent =
+    "This page can't load the map when it is opened straight from a folder.\n\nIn the gronk-vr folder, run:\n  python -m http.server\nthen open http://localhost:8000/test.html\n\nIt also works from your website.";
+</script>
+<script type="module">
+import * as THREE from "three";
+import { buildWorld } from "./scripts/world.js";
+import { createComputer } from "./scripts/computer.js";
+import { createGates, createGateSounds } from "./scripts/gates.js";
+import { settings } from "./scripts/settings.js";
+import { SPAWN } from "./scripts/map.js";
+
+const SPEED = 4, FAST = 3;              // metres per second, and how much faster with Shift
+const MOUSE = 0.0022, ARROWS = 1.8;     // radians per pixel, and radians per second
+const EYES = 0.56;                      // the monkey's eye height above the floor
+
+const status = document.getElementById("status"), where = document.getElementById("where"), help = document.getElementById("help");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.prepend(renderer.domElement);
+const canvas = renderer.domElement, scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, 0.05, 120);
+camera.rotation.order = "YXZ";
+let yaw = 0, pitch = 0;
+function toSpawn() { camera.position.set(SPAWN.x, SPAWN.y + EYES, SPAWN.z); yaw = SPAWN.yaw; pitch = 0; }
+toSpawn();
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / Math.max(1, innerHeight);
+  camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize);
+resize();
+
+// ---- Looking around ----
+let dragging = false;
+canvas.addEventListener("pointerdown", (event) => {
+  dragging = true;
+  canvas.setPointerCapture(event.pointerId);
+  // Holds the mouse in the page. If the browser refuses, dragging still works.
+  try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* not available */ }
+});
+for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => { dragging = false; });
+addEventListener("mousemove", (event) => {
+  if (document.pointerLockElement !== canvas && !dragging) return;
+  yaw -= event.movementX * MOUSE;
+  pitch -= event.movementY * MOUSE;
+});
+
+// ---- Keys ----
+const USED = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "ShiftLeft", "ShiftRight"];
+const held = new Set();
+let pushDoor = false;
+addEventListener("keydown", (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.code === "KeyR") toSpawn();
+  else if (event.code === "KeyF" && !event.repeat) pushDoor = true;
+  else if (event.code === "KeyH" && !event.repeat) help.hidden = !help.hidden;
+  else if (USED.includes(event.code)) { held.add(event.code); event.preventDefault(); }
+});
+addEventListener("keyup", (event) => held.delete(event.code));
+addEventListener("blur", () => { held.clear(); dragging = false; });
+const axis = (plus, minus) => Number(held.has(plus)) - Number(held.has(minus));
+
+const move = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+function fly(dt) {
+  yaw += axis("ArrowLeft", "ArrowRight") * ARROWS * dt;
+  pitch += axis("ArrowUp", "ArrowDown") * ARROWS * dt;
+  pitch = Math.min(1.55, Math.max(-1.55, pitch));
+  camera.rotation.set(pitch, yaw, 0);
+  // WASD stays level wherever you look; Q and E go straight up and down.
+  move.set(axis("KeyD", "KeyA"), 0, axis("KeyS", "KeyW")).normalize().applyAxisAngle(up, yaw);
+  move.y = axis("KeyQ", "KeyE");
+  const fast = held.has("ShiftLeft") || held.has("ShiftRight");
+  camera.position.addScaledVector(move, SPEED * (fast ? FAST : 1) * dt);
+}
+
+try {
+  const { mirror, gateMeshes, keys, update } = await buildWorld(scene);
+  const computer = createComputer(keys);
+  computer.setColor(settings.color ?? "#2f7cf6");
+  const gates = createGates(), playGateSounds = createGateSounds();
+  gates.gates.forEach((g, i) => { g.mesh = gateMeshes[i]; });
+  status.hidden = true;
+  where.hidden = false;
+  let last = 0;
+  renderer.setAnimationLoop((time) => {
+    const dt = Math.min(0.1, last ? (time - last) / 1000 : 0);
+    last = time;
+    fly(dt);
+    camera.updateMatrixWorld();
+    computer.update(dt, [null, null]);
+    playGateSounds(gates.update(dt, pushDoor ? [gates.gates[0].gate.buttons[0]] : [], null)); // F puts a pretend hand on the button
+    pushDoor = false;
+    update(dt, camera.position, camera.position, true);
+    if (mirror.inView(camera.position, camera.quaternion)) {
+      mirror.update(camera.position, camera.quaternion, camera.projectionMatrix, camera.near, camera.far);
+      mirror.render(renderer, scene);
+    }
+    renderer.render(scene, camera);
+    const { x, y, z } = camera.position;
+    where.textContent = `x ${x.toFixed(1)}   y ${y.toFixed(1)}   z ${z.toFixed(1)}`;
+  });
+} catch (error) {
+  console.error(error);
+  status.textContent = "The map could not load. Refresh to retry; the browser console (F12) says what went wrong.";
+}
+</script>
+</body>
+</html>
