@@ -1,422 +1,463 @@
+// Draws the map described in map.js: materials, models, pipes, signs and the mirror.
+// All light on the map is worked out once while loading (see LightBaker in level.js) and stored
+// in the corners of the geometry, so the headset never has to calculate a lamp.
 import * as THREE from "three";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
-import { MAP_BLOCKS, MIRROR_Z, MIRROR_WIDTH, MIRROR_HEIGHT } from "./map.js";
-import assets from "./assets.js";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
+import { BLOCKS, GATES, LEVEL, LIGHTS, MIRROR, PANES, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SIGNS, WALKWAY } from "./map.js";
+import { LightBaker, tone } from "./level.js";
+import { dotTexture, labelTexture, picture } from "./signs.js";
+import assets from "./assets.js";
 
-var SKY = "#0d0f14"; // the dark beyond the lights
-// How many metres one copy of each texture covers. Bigger = larger texture.
-var TILE = { concrete: 4, wall: 4, metal: 2, dark: 2, wood: 1, grating: 1.2 };
-
-function applyAtmosphere(scene) {
+export const SKY = "#0d0f14"; // the dark beyond the walls
+export function applyAtmosphere(scene) {
   scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, 18, 60);
+  scene.fog = new THREE.Fog("#22242a", 14, 75);
 }
-function makeTileTexture() {
-  const size = 128;
-  const canvas = document.createElement("canvas");
+
+// ---- Materials: name -> [texture, metres one copy covers, colour, brightness] ----
+const TEXTURED = {
+  plaster: ["plaster.jpg", 5.2, "#f4eee4"], concrete: ["concrete_texture.png", 4, "#fff3e0", 1.5], slabs: ["floor_slabs.jpg", 5, "#ffffff", 1.05],
+  skirting: ["concrete_texture.png", 2, "#8b8781", 0.55],
+  dark: ["metal_texture.png", 2, "#4a4d54"], steel: ["metal_texture.png", 2, "#8b9096", 0.9], podium: ["metal_texture.png", 2, "#7d8088", 0.9],
+  chest: ["metal_texture.png", 1.5, "#6b6660", 0.9], counter: ["metal_texture.png", 1.5, "#3d4149", 0.9], keycap: ["wall_texture.png", 0.5, "#b9a095"],
+  plastic: ["wall_texture.png", 1.1, "#a59389"], letters: ["plaster.jpg", 2, "#f3f3f0"], shutter: ["worn_paint.jpg", 2.4, "#8a9097"],
+  wood: ["crate_wood.jpg", 1, "#ffffff"], pallet: ["crate_wood.jpg", 1, "#fff2e2", 1.15], plank: ["crate_wood.jpg", 1.6, "#fff4e4", 1.45],
+  desk: ["wall_texture.png", 2.4, "#cdbda6"], stone: ["wall_texture.png", 1.2, "#b9bdc2"], stone_dark: ["concrete_texture.png", 1.2, "#c9c3b8", 1.2],
+  planter: ["wall_texture.png", 1.4, "#8f8b84"], rust: ["rust.jpg", 1.7, "#ffffff", 1.15], rusty_steel: ["rusty_steel.jpg", 2, "#ffffff", 1.1],
+  redpaint: ["worn_paint.jpg", 1.5, "#84302a"], bluepaint: ["worn_paint.jpg", 1.8, "#31456d"], greenpaint: ["worn_paint.jpg", 1.8, "#34503b"],
+  yellowpaint: ["worn_paint.jpg", 1.5, "#b8963f"], greypaint: ["worn_paint.jpg", 1.5, "#6d7075"], doorpaint: ["worn_paint.jpg", 2, "#9db0bb"], yellow: ["worn_paint.jpg", 1.5, "#d9a520"],
+  mat: ["weave.jpg", 0.7, "#4c5a63"], mat_edge: ["weave.jpg", 0.7, "#b8a888"]
+};
+const PLAIN = { black: "#17181b", gold: "#a8793f", straw: "#c79a50", leaf: "#4a7438", leaf_light: "#7c9c4c", soil: "#2d2219" };
+const GLOWING = {
+  light: "#ffffff", light_warm: "#fff0d6", lamp: "#ffe6b8", red_light: "#ff3b2e", green_light: "#36d957", amber_light: "#ffab2e",
+  glow_blue: "#4aa0ff", glow_green: "#a4ff3a", glow_red: "#ff4d42", glow_orange: "#ffa838"
+};
+
+function makeMaterials() {
+  const loader = new THREE.TextureLoader(), files = new Map(), materials = new Map(), loading = [];
+  const texture = (name, metres) => {
+    if (!files.has(name)) files.set(name, loader.loadAsync(assets[name]));
+    const map = new THREE.Texture();
+    loading.push(files.get(name).then((source) => { map.source = source.source; map.needsUpdate = true; }));
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(1 / metres, 1 / metres);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+    return map;
+  };
+  const add = (name, options) => { const m = new THREE.MeshBasicMaterial(options); m.name = name; materials.set(name, m); return m; };
+  for (const [name, [file, metres, color, brightness = 1]] of Object.entries(TEXTURED))
+    add(name, { map: texture(file, metres), color: new THREE.Color(color).multiplyScalar(brightness), vertexColors: true });
+  for (const [name, color] of Object.entries(PLAIN)) add(name, { color, vertexColors: true });
+  for (const [name, color] of Object.entries(GLOWING)) add(name, { color, fog: false }).userData.unlit = true;
+  add("hazard", { map: hazardTexture(), vertexColors: true });
+  add("grating", { map: texture("grating_texture.png", 1.2), color: new THREE.Color(1.5, 1.5, 1.5), vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.35 });
+  add("glass", { color: "#bcd4dd", transparent: true, opacity: 0.09, depthWrite: false }).userData.unlit = true;
+  for (const name of ["card_green", "card_grey", "card_pink", "card_dark"]) add(name, { map: picture(name), vertexColors: true });
+  add("screen_computer", { map: picture("computer"), fog: false }).userData.unlit = true;
+  return { materials, ready: Promise.all(loading) };
+}
+function hazardTexture() {
+  const size = 128, canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, size, size);
-  ctx.strokeStyle = "rgba(0,0,0,0.22)";
-  ctx.lineWidth = 4;
-  ctx.strokeRect(0, 0, size, size);
-  return finishTexture(new THREE.CanvasTexture(canvas), 1);
-}
-function makeHazardTexture() {
-  const size = 64;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#f2c811";
-  ctx.fillRect(0, 0, size, size);
-  ctx.fillStyle = "#15151a";
+  ctx.fillStyle = "#e3b31c"; ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = "#17171a";
   for (const shift of [-size, 0, size]) {
-    ctx.beginPath();
-    ctx.moveTo(shift, size); ctx.lineTo(shift + size / 2, size);
-    ctx.lineTo(shift + size * 1.5, 0); ctx.lineTo(shift + size, 0);
-    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(shift, size); ctx.lineTo(shift + size / 2, size); ctx.lineTo(shift + size * 1.5, 0); ctx.lineTo(shift + size, 0); ctx.fill();
   }
-  return finishTexture(new THREE.CanvasTexture(canvas), 0.3);
-}
-function makeLatticeTexture() {
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, size, size);
-  ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 10;
-  for (let k = -3; k <= 3; k++) { // diagonal bars both ways: period 64 px, so it tiles cleanly
-    ctx.beginPath(); ctx.moveTo(k * 64, 0); ctx.lineTo(k * 64 + size * 2, size * 2); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(k * 64 + size * 2, 0); ctx.lineTo(k * 64, size * 2); ctx.stroke();
-  }
-  return finishTexture(new THREE.CanvasTexture(canvas), 0.5);
-}
-function makeGlowTexture() {
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, "rgba(255,196,120,0.85)");
-  g.addColorStop(0.35, "rgba(255,170,90,0.35)");
-  g.addColorStop(1, "rgba(255,150,70,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-function finishTexture(texture, metres) {
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(1 / metres, 1 / metres);
+  texture.repeat.set(1 / 0.42, 1 / 0.42);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   return texture;
 }
-function blockGeometry(w, h, d) {
-  const geometry = new THREE.BoxGeometry(w, h, d);
-  const uv = geometry.getAttribute("uv");
-  const faces = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
-  faces.forEach(([u, v], face) => {
-    for (let i = 0; i < 4; i++) {
-      const index = face * 4 + i;
-      uv.setXY(index, uv.getX(index) * u, uv.getY(index) * v);
+
+// ---- Geometry collected per area and material, then joined into a few big meshes ----
+class Batches {
+  constructor(baker, materials) { this.baker = baker; this.materials = materials; this.lists = new Map(); this.light = [0, 0, 0]; }
+  zone(x, y, z) {
+    let best = "lobby", near = Infinity;
+    for (const { box, zone, fill } of ROOMS) {
+      if (fill) continue;
+      const d = [x, y, z].reduce((sum, v, i) => sum + Math.max(box[i][0] - v, v - box[i][1], 0), 0);
+      if (d < near) { near = d; best = zone; }
     }
-  });
+    return best;
+  }
+  // Bake light into a geometry's corners (moved into place first).
+  lit(geometry) {
+    const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
+    const colors = new Float32Array(p.count * 3), seen = new Map();
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
+      const key = `${Math.round(x * 50)},${Math.round(y * 50)},${Math.round(z * 50)},${Math.round(nx * 6)},${Math.round(ny * 6)},${Math.round(nz * 6)}`;
+      let c = seen.get(key);
+      if (!c) { this.baker.sample(x, y, z, nx, ny, nz, false, this.light); c = this.light.map(tone); seen.set(key, c); }
+      colors.set(c, i * 3);
+    }
+    geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    return geometry;
+  }
+  add(geometry, material, zone) {
+    const m = this.materials.get(material);
+    if (!m) throw new Error(`Unknown material: ${material}`);
+    if (!m.userData.unlit && !geometry.getAttribute("color")) this.lit(geometry);
+    geometry.deleteAttribute("normal");
+    if (m.userData.unlit) geometry.deleteAttribute("color");
+    geometry = geometry.index ? geometry : indexed(geometry);
+    const key = `${zone}|${material}`;
+    if (!this.lists.has(key)) this.lists.set(key, []);
+    this.lists.get(key).push(geometry);
+  }
+  build(scene) {
+    for (const [key, list] of this.lists) {
+      const mesh = new THREE.Mesh(mergeGeometries(list), this.materials.get(key.split("|")[1]));
+      mesh.name = key;
+      mesh.matrixAutoUpdate = false;
+      scene.add(mesh);
+      list.forEach((g) => g.dispose());
+    }
+  }
+}
+function indexed(geometry) {
+  geometry.setIndex([...Array(geometry.getAttribute("position").count).keys()]);
   return geometry;
 }
+function boxGeometry([w, h, d], cell = 0.6) {
+  const n = [w, h, d].map((v) => Math.max(1, Math.ceil(v / cell)));
+  const g = new THREE.BoxGeometry(w, h, d, ...n);
+  const uv = g.getAttribute("uv"), p = g.getAttribute("position"), normal = g.getAttribute("normal");
+  for (let i = 0; i < uv.count; i++) { // texture coordinates in metres
+    if (Math.abs(normal.getX(i)) > 0.5) uv.setXY(i, p.getZ(i), p.getY(i));
+    else if (Math.abs(normal.getY(i)) > 0.5) uv.setXY(i, p.getX(i), p.getZ(i));
+    else uv.setXY(i, p.getX(i), p.getY(i));
+  }
+  return g;
+}
 
-async function buildWorld(scene) {
-  applyAtmosphere(scene);
-  // Low fill light everywhere, then lamps like the ceiling panels.
-  scene.add(new THREE.HemisphereLight("#c9d4e6", "#4a4f5a", 1.25));
-  const lamp = (color, power, x, y, z) => {
-    const light = new THREE.PointLight(color, power, 0, 1.6);
-    light.position.set(x, y, z);
-    scene.add(light);
+// ---- Walls, floors and ceilings ----
+const CELL = 0.42; // size of the squares light is worked out on
+function buildShell(baker, batches) {
+  const shells = new Map(), light = [0, 0, 0];
+  for (const face of LEVEL.faces) {
+    const { axis, normal, plane, lo, hi, material, room } = face;
+    const [u, v] = [0, 1, 2].filter((a) => a !== axis);
+    const key = `${room.zone}|${material}`;
+    if (!shells.has(key)) shells.set(key, { position: [], uv: [], color: [], weight: [], index: [], corner: new Map() });
+    const shell = shells.get(key);
+    const nu = Math.ceil((hi[u] - lo[u]) / CELL), nv = Math.ceil((hi[v] - lo[v]) / CELL);
+    const point = [0, 0, 0], n = [0, 0, 0];
+    n[axis] = normal; point[axis] = plane;
+    const corner = (a, b) => {
+      point[u] = lo[u] + ((hi[u] - lo[u]) * a) / nu; point[v] = lo[v] + ((hi[v] - lo[v]) * b) / nv;
+      const id = `${axis * 2 + (normal > 0 ? 1 : 0)},${point.map((c) => Math.round(c * 200)).join()}`;
+      let index = shell.corner.get(id);
+      if (index === undefined) {
+        index = shell.weight.length;
+        shell.corner.set(id, index);
+        shell.position.push(...point); shell.color.push(0, 0, 0); shell.weight.push(0);
+        shell.uv.push(axis === 0 ? point[2] : point[0], axis === 1 ? point[2] : point[1]);
+      }
+      return index;
+    };
+    for (let b = 0; b < nv; b++) for (let a = 0; a < nu; a++) {
+      const q = [corner(a, b), corner(a + 1, b), corner(a + 1, b + 1), corner(a, b + 1)];
+      point[u] = lo[u] + ((hi[u] - lo[u]) * (a + 0.5)) / nu; point[v] = lo[v] + ((hi[v] - lo[v]) * (b + 0.5)) / nv;
+      baker.sample(...point, ...n, true, light);
+      for (const i of q) { for (let c = 0; c < 3; c++) shell.color[i * 3 + c] += light[c]; shell.weight[i]++; }
+      if (normal === (axis === 1 ? -1 : 1)) shell.index.push(q[0], q[1], q[2], q[0], q[2], q[3]);
+      else shell.index.push(q[0], q[2], q[1], q[0], q[3], q[2]);
+    }
+  }
+  for (const [key, shell] of shells) {
+    const g = new THREE.BufferGeometry(), [zone, material] = key.split("|");
+    g.setAttribute("position", new THREE.Float32BufferAttribute(shell.position, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(shell.uv, 2));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(shell.color.map((c, i) => tone(c / shell.weight[Math.floor(i / 3)])), 3));
+    g.setIndex(shell.index);
+    batches.add(g, material, zone);
+  }
+  // Skirting boards wherever a wall meets the floor.
+  const H = 0.24, T = 0.045;
+  for (const { axis, normal, plane, y, from, to, room } of LEVEL.edges) {
+    const length = to - from + T * 2, at = plane + (normal * T) / 2, middle = (from + to) / 2;
+    const g = boxGeometry(axis === 0 ? [T, H, length] : [length, H, T]);
+    g.translate(axis === 0 ? at : middle, y + H / 2, axis === 0 ? middle : at);
+    batches.add(g, room.skirting, room.zone);
+  }
+}
+function buildRamp({ x, zHigh, yHigh, zLow, yLow }, baker, batches) {
+  const nx = Math.ceil((x[1] - x[0]) / CELL), nz = Math.ceil(Math.abs(zLow - zHigh) / CELL);
+  const slope = Math.hypot(zLow - zHigh, yLow - yHigh), ny = Math.abs(zLow - zHigh) / slope, nzz = ((yHigh - yLow) / slope) * Math.sign(zLow - zHigh);
+  const position = [], normal = [], uv = [], color = [], index = [], light = [0, 0, 0];
+  const point = (px, py, pz, n, u, v, soft) => {
+    position.push(px, py, pz); normal.push(...n); uv.push(u, v);
+    baker.sample(px, py + (soft ? 0.12 : 0), pz, ...n, soft, light);
+    color.push(...light.map(tone));
+    return position.length / 3 - 1;
   };
-  // Spawn bay light fixtures and their lamps are built below with the bay geometry.
-  // Warehouse (floor y = -1.5, ceiling y = 3.5).
-  lamp("#eef3ff", 22, -4.5, 2.55, -15.5);
-  lamp("#eef3ff", 22, 4.5, 2.55, -15.5);
-  lamp("#eef3ff", 22, -4.5, 2.55, -26.5);
-  lamp("#eef3ff", 22, 4.5, 2.55, -26.5);
+  for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+    const t = j / nz, px = x[0] + ((x[1] - x[0]) * i) / nx, pz = zHigh + (zLow - zHigh) * t;
+    point(Math.min(Math.max(px, x[0]), x[1]), yHigh + (yLow - yHigh) * t, pz, [0, ny, nzz], px, pz, true);
+  }
+  const up = zLow > zHigh;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const a = j * (nx + 1) + i, b = a + 1, c = a + nx + 2, d = a + nx + 1;
+    if (up) index.push(a, d, c, a, c, b); else index.push(a, c, d, a, b, c);
+  }
+  for (const side of [-1, 1]) for (let j = 0; j < nz; j++) { // the open sides
+    const px = side < 0 ? x[0] : x[1], n = [side, 0, 0];
+    const [z0, z1] = [j, j + 1].map((k) => zHigh + ((zLow - zHigh) * k) / nz), [y0, y1] = [j, j + 1].map((k) => yHigh + ((yLow - yHigh) * k) / nz);
+    const q = [point(px, yLow, z0, n, z0, yLow), point(px, yLow, z1, n, z1, yLow), point(px, y1, z1, n, z1, y1), point(px, y0, z0, n, z0, y0)];
+    if ((side > 0) === up) index.push(q[0], q[2], q[1], q[0], q[3], q[2]); else index.push(q[0], q[1], q[2], q[0], q[2], q[3]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(color, 3));
+  g.setIndex(index);
+  batches.add(g, "concrete", batches.zone((x[0] + x[1]) / 2, Math.max(yHigh, yLow) + 0.2, (zHigh + zLow) / 2));
+}
 
-  const load = (name, metres) => finishTexture(new THREE.TextureLoader().load(assets[name]), metres);
-  const metal = load("metal_texture.png", TILE.metal);
-  const wallTexture = load("wall_texture.png", TILE.wall);
-  const concreteTexture = load("concrete_texture.png", TILE.concrete);
-  const gratingTexture = load("grating_texture.png", TILE.grating);
-  const wood = new THREE.MeshLambertMaterial({
-    map: load("wood_texture.png", TILE.wood),
-    color: "#ffffff",
-    emissive: "#2a180d",
-    emissiveIntensity: 0.5
+// ---- Models ----
+async function loadModels() {
+  const names = [...new Set([...PROPS.map((p) => p.model), "gate", "pipe_flange", "pipe_strap"])];
+  const loader = new OBJLoader(), models = new Map();
+  await Promise.all(names.map(async (name) => {
+    const root = await loader.loadAsync(name === "crate" ? assets["crate.obj"] : `./models/${name}.obj`);
+    const parts = [];
+    root.traverse((node) => {
+      if (!node.isMesh) return;
+      const g = node.geometry, list = Array.isArray(node.material) ? node.material : [node.material];
+      const groups = g.groups.length ? g.groups : [{ start: 0, count: g.getAttribute("position").count, materialIndex: 0 }];
+      for (const { start, count, materialIndex } of groups) {
+        const part = new THREE.BufferGeometry();
+        for (const [key, size] of [["position", 3], ["normal", 3], ["uv", 2]])
+          part.setAttribute(key, new THREE.BufferAttribute(g.getAttribute(key).array.slice(start * size, (start + count) * size), size));
+        parts.push({ geometry: part, material: name === "crate" ? "wood" : list[materialIndex].name });
+      }
+    });
+    if (!parts.length) throw new Error(`${name}.obj has no mesh`);
+    models.set(name, parts);
+  }));
+  return models;
+}
+const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), tip = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), SIDE = new THREE.Vector3(1, 0, 0);
+function placed(geometry, m) { return geometry.clone().applyMatrix4(m); }
+function buildProps(models, batches) {
+  for (const { model, pos, yaw, scale, paint, tilt } of PROPS) {
+    turn.setFromAxisAngle(UP, yaw);
+    if (tilt) turn.multiply(tip.setFromAxisAngle(SIDE, tilt));
+    matrix.compose(new THREE.Vector3(...pos), turn, new THREE.Vector3(scale, scale, scale));
+    const zone = batches.zone(...pos);
+    for (const { geometry, material } of models.get(model)) {
+      const g = placed(geometry, matrix);
+      if (model === "crate") { // darken the sunken panels so the frame stands out from far away
+        const local = geometry.getAttribute("position"), colors = batches.lit(g).getAttribute("color");
+        for (let i = 0; i < local.count; i++) {
+          if (Math.max(Math.abs(local.getX(i)), Math.abs(local.getY(i)), Math.abs(local.getZ(i))) > 0.49) continue;
+          colors.setXYZ(i, colors.getX(i) * 0.66, colors.getY(i) * 0.64, colors.getZ(i) * 0.62);
+        }
+      }
+      batches.add(g, material === "paint" ? paint : material, zone);
+    }
+  }
+}
+
+// ---- Pipes: a round tube with elbows, bolted flanges, straps and wall brackets ----
+function buildPipe({ path, radius, material, wall, reach, spacing = 3 }, models, batches) {
+  const P = path.map((p) => new THREE.Vector3(...p)), rings = [], bend = radius * 1.7, joints = [];
+  const middle = P[0].clone().lerp(P[P.length - 1], 0.5), zone = batches.zone(...middle);
+  let from = P[0].clone();
+  for (let i = 1; i < P.length; i++) {
+    const dir = P[i].clone().sub(P[i - 1]).normalize(), last = i === P.length - 1;
+    const to = last ? P[i].clone() : P[i].clone().addScaledVector(dir, -bend);
+    const length = from.distanceTo(to), steps = Math.max(1, Math.ceil(length / 0.5));
+    for (let k = 0; k <= steps; k++) rings.push([from.clone().lerp(to, k / steps), dir.clone()]);
+    const bolted = Math.max(1, Math.round(length / spacing));
+    for (let k = 0; k <= bolted; k++) joints.push([from.clone().lerp(to, Math.min(Math.max(k / bolted, 0.04 / length), 1 - 0.04 / length)), dir.clone()]);
+    if (wall) for (let k = 0; k < bolted; k++) { // strap and bracket halfway between flanges
+      const at = from.clone().lerp(to, (k + 0.5) / bolted);
+      strap(at, dir);
+    }
+    if (last) break;
+    const next = P[i + 1].clone().sub(P[i]).normalize(), centre = to.clone().addScaledVector(next, bend);
+    for (let k = 1; k < 8; k++) {
+      const a = (k / 8) * (Math.PI / 2);
+      rings.push([centre.clone().addScaledVector(next, -bend * Math.cos(a)).addScaledVector(dir, bend * Math.sin(a)), dir.clone().multiplyScalar(Math.cos(a)).addScaledVector(next, Math.sin(a))]);
+    }
+    from = P[i].clone().addScaledVector(next, bend);
+  }
+  function strap(at, dir) {
+    turn.setFromUnitVectors(SIDE, dir);
+    for (const part of models.get("pipe_strap"))
+      batches.add(placed(part.geometry, matrix.compose(at, turn, new THREE.Vector3(0.45, radius, radius))), part.material, zone);
+    const along = Math.abs(dir.x) > 0.5 ? 0 : 2, size = [0.16, 0.13, 0.16];
+    size[along === 0 ? 2 : 0] = reach;
+    const g = boxGeometry(size);
+    g.translate(at.x + (wall[0] * reach) / 2, at.y - radius - 0.08, at.z + (wall[2] * reach) / 2);
+    batches.add(g, "black", zone);
+  }
+  for (const [at, dir] of joints) {
+    turn.setFromUnitVectors(SIDE, dir);
+    for (const part of models.get("pipe_flange"))
+      batches.add(placed(part.geometry, matrix.compose(at, turn, new THREE.Vector3(0.34, radius, radius))), part.material === "paint" ? material : part.material, zone);
+  }
+  // The tube itself, swept through the rings.
+  const SEG = 18, position = [], normal = [], uv = [], index = [];
+  let across = Math.abs(rings[0][1].y) > 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0), run = 0;
+  rings.forEach(([at, dir], r) => {
+    across = across.addScaledVector(dir, -across.dot(dir)).normalize();
+    const other = new THREE.Vector3().crossVectors(dir, across);
+    if (r) run += at.distanceTo(rings[r - 1][0]);
+    for (let k = 0; k <= SEG; k++) {
+      const a = (k / SEG) * Math.PI * 2, n = across.clone().multiplyScalar(Math.cos(a)).addScaledVector(other, Math.sin(a));
+      position.push(at.x + n.x * radius, at.y + n.y * radius, at.z + n.z * radius); normal.push(n.x, n.y, n.z); uv.push(a * radius, run);
+      if (r && k < SEG) { const i = r * (SEG + 1) + k, j = i - SEG - 1; index.push(j, j + 1, i, i, j + 1, i + 1); }
+    }
   });
-  const materials = new Map([
-    ["concrete", new THREE.MeshLambertMaterial({ map: concreteTexture, color: "#c8cacf" })],
-    ["wall", new THREE.MeshLambertMaterial({ map: wallTexture })],
-    ["plaster", new THREE.MeshLambertMaterial({ map: wallTexture, color: "#ecdfca" })],
-    ["metal", new THREE.MeshLambertMaterial({ map: metal })],
-    ["grating", new THREE.MeshLambertMaterial({
-      map: gratingTexture, color: "#f0f3f5", side: THREE.DoubleSide,
-      transparent: true, alphaTest: 0.3, depthWrite: true
-    })],
-    ["dark", new THREE.MeshLambertMaterial({ map: metal, color: "#3a3d44" })],
-    ["pipe", new THREE.MeshLambertMaterial({ map: metal, color: "#2f55d8" })],
-    ["yellow", new THREE.MeshLambertMaterial({ map: metal, color: "#e0b020" })],
-    ["rust", new THREE.MeshLambertMaterial({ map: metal, color: "#7d4f3d" })],
-    ["redpaint", new THREE.MeshLambertMaterial({ map: metal, color: "#a13228" })],
-    ["wood", wood],
-    ["black", new THREE.MeshLambertMaterial({ color: "#0c0d10" })],
-    ["desk", new THREE.MeshLambertMaterial({ map: wallTexture, color: "#f2ede4", emissive: "#4b463f", emissiveIntensity: 0.4 })],
-    ["glass", new THREE.MeshLambertMaterial({
-      color: "#cfe4ec", transparent: true, opacity: 0.18, depthWrite: false,
-      emissive: "#4b6470", emissiveIntensity: 0.35
-    })],
-    ["sign", new THREE.MeshLambertMaterial({ map: metal, color: "#edf1f6", emissive: "#8f9db0", emissiveIntensity: 0.55 })],
-    ["hazard", new THREE.MeshLambertMaterial({ map: makeHazardTexture() })],
-    ["lattice", new THREE.MeshLambertMaterial({
-      map: makeLatticeTexture(), color: "#8f959d", side: THREE.DoubleSide, transparent: true, alphaTest: 0.4
-    })],
-    ["glow", new THREE.MeshBasicMaterial({
-      map: makeGlowTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
-    })],
-    ["lamp", new THREE.MeshBasicMaterial({ color: "#ffd9a2", fog: false })],
-    ["light", new THREE.MeshBasicMaterial({ color: "#ffffff", fog: false })],
-    ["red", new THREE.MeshBasicMaterial({ color: "#ff3b30" })],
-    ["screen", new THREE.MeshBasicMaterial({ color: "#8dffb0" })]
-  ]);
+  for (const [ring, side] of [[0, -1], [rings.length - 1, 1]]) { // end caps
+    const [at, dir] = rings[ring], n = dir.clone().multiplyScalar(side), start = position.length / 3;
+    for (let k = 0; k <= SEG; k++) { const i = (ring * (SEG + 1) + k) * 3; position.push(position[i], position[i + 1], position[i + 2]); normal.push(n.x, n.y, n.z); uv.push(k / SEG, 0); }
+    position.push(at.x, at.y, at.z); normal.push(n.x, n.y, n.z); uv.push(0.5, 0.3);
+    for (let k = 0; k < SEG; k++) side > 0 ? index.push(start + k, start + k + 1, start + SEG + 1) : index.push(start + k + 1, start + k, start + SEG + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  batches.add(g, material, zone);
+}
 
-  // Merge all ordinary boxes into one mesh per material. Crate blocks are
-  // drawn from crate.obj with the same wood texture instead.
-  let tile;
-  const batches = new Map();
-  const crateBlocks = [];
-  for (const block of MAP_BLOCKS) {
-    if (block.model === "crate") {
-      crateBlocks.push(block);
-      continue;
-    }
-    if (block.hidden) continue; // collision / step-sound only; drawn as custom geometry
-    const key = block.material ?? block.color;
-    let material = materials.get(key);
-    if (!material) {
-      tile ??= makeTileTexture();
-      material = new THREE.MeshLambertMaterial({ color: block.color ?? "#ff00ff", map: tile });
-      materials.set(key, material);
-    }
-    let geometry;
-    if (block.cylinder) { // round pipes, barrels, flanges: { axis: "x" | "y" | "z", radius, length, segments }
-      const { axis, radius, length, segments = 14 } = block.cylinder;
-      geometry = new THREE.CylinderGeometry(radius, radius, length, segments, 1, false);
-      const uv = geometry.getAttribute("uv");
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2 * Math.PI * radius, uv.getY(i) * length);
-      if (axis === "x") geometry.rotateZ(Math.PI / 2);
-      else if (axis === "z") geometry.rotateX(Math.PI / 2);
-    } else if (block.sphere) { // pipe elbows
-      const { radius } = block.sphere;
-      geometry = new THREE.SphereGeometry(radius, 14, 10);
-      const uv = geometry.getAttribute("uv");
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2 * Math.PI * radius, uv.getY(i) * Math.PI * radius);
-    } else if (block.material === "glow") {
-      geometry = new THREE.BoxGeometry(...block.size); // 0..1 UVs so the gradient fits the face
-    } else {
-      geometry = blockGeometry(...block.size);
-    }
-    if (block.pitch) geometry.rotateX(block.pitch);
-    if (block.yaw) geometry.rotateY(block.yaw);
-    geometry.translate(...block.centre);
-    if (!batches.has(material)) batches.set(material, []);
-    batches.get(material).push(geometry);
-  }
-  for (const [material, geometries] of batches) {
-    const merged = mergeGeometries(geometries);
-    scene.add(new THREE.Mesh(merged, material));
-    geometries.forEach((g) => g.dispose());
-  }
-
-  // New crate model: crate.obj (with crate.mtl) mapped with wood_texture.png.
-  if (crateBlocks.length > 0) {
-    const crateTemplate = await new OBJLoader().loadAsync(assets["crate.obj"]);
-    let crateGeometry = null;
-    crateTemplate.traverse((node) => {
-      if (!crateGeometry && node.isMesh) crateGeometry = node.geometry;
-    });
-    if (!crateGeometry) throw new Error("crate.obj has no mesh");
-    if (!crateGeometry.getAttribute("normal")) crateGeometry.computeVertexNormals();
-    const crates = new THREE.InstancedMesh(crateGeometry, wood, crateBlocks.length);
-    crates.name = "crates";
-    const dummy = new THREE.Object3D();
-    crateBlocks.forEach((block, index) => {
-      dummy.position.set(...block.centre);
-      dummy.rotation.set(0, block.yaw ?? 0, 0);
-      dummy.scale.set(...block.size);
-      dummy.updateMatrix();
-      crates.setMatrixAt(index, dummy.matrix);
-    });
-    crates.instanceMatrix.needsUpdate = true;
-    crates.frustumCulled = false;
-    scene.add(crates);
-  }
-
-  // ---- Spawn bay: GILLA-style ceiling light panels and window-bay fittings ----
-  const bayParts = new Map(); // material name -> geometries, merged into one mesh per material
-  const addPart = (mat, geometry) => {
-    if (!bayParts.has(mat)) bayParts.set(mat, []);
-    bayParts.get(mat).push(geometry);
-  };
-  const addBox = (mat, size, pos) => {
-    const g = new THREE.BoxGeometry(...size);
-    g.translate(...pos);
-    addPart(mat, g);
-  };
-  const addCyl = (mat, rTop, rBot, h, seg, pos, axis = "y", open = false) => {
-    const g = new THREE.CylinderGeometry(rTop, rBot, h, seg, 1, open);
-    if (axis === "x") g.rotateZ(Math.PI / 2);
-    else if (axis === "z") g.rotateX(Math.PI / 2);
-    g.translate(...pos);
-    addPart(mat, g);
-  };
-  const addRing = (mat, R, tube, pos, axis = "y", seg = 16) => {
-    const g = new THREE.TorusGeometry(R, tube, 5, seg);
-    if (axis === "x") g.rotateY(Math.PI / 2);
-    else if (axis === "y") g.rotateX(Math.PI / 2);
-    g.translate(...pos);
-    addPart(mat, g);
-  };
-  // Surface-mounted rectangular light panel: thin dark rim around a glowing
-  // lens, on a shallow back plate. GILLA's lobby ceiling is lined with these.
-  const addPanel = (x, z, power, color, opts = {}) => {
-    const { w = 1.2, d = 0.76, ceiling = 5.0 } = opts;
-    const rim = 0.05, rimW = 0.05;
-    addBox("dark", [w + rim * 2, 0.03, d + rim * 2], [x, ceiling - 0.015, z]); // back plate
-    addBox("light", [w, 0.035, d], [x, ceiling - 0.06, z]);                    // lens
-    addBox("dark", [w + rim * 2, rim, rimW], [x, ceiling - 0.06, z + d / 2 + rimW / 2]);
-    addBox("dark", [w + rim * 2, rim, rimW], [x, ceiling - 0.06, z - d / 2 - rimW / 2]);
-    addBox("dark", [rimW, rim, d], [x + w / 2 + rimW / 2, ceiling - 0.06, z]);
-    addBox("dark", [rimW, rim, d], [x - w / 2 - rimW / 2, ceiling - 0.06, z]);
-    if (power > 0) {
-      const light = new THREE.PointLight(color, power, 0, 1.6);
-      light.position.set(x, ceiling - 0.7, z);
-      scene.add(light);
-    }
-  };
-  // [x, z, power, colour]: three rows of warm-white panels across the lobby.
-  const LOBBY_PANELS = [
-    [-4.6, 1.0, 9.5, "#fff1dd"], [4.6, 1.0, 9.5, "#fff1dd"],
-    [-4.6, 5.4, 9.5, "#fff1dd"], [0.0, 5.4, 11, "#fff3e2"], [4.6, 5.4, 9.5, "#fff1dd"],
-    [-4.6, 10.1, 9.5, "#fff2df"], [0.0, 10.1, 9.5, "#fff2df"], [4.6, 10.1, 9.5, "#fff2df"]
-  ];
-  for (const [x, z, power, color] of LOBBY_PANELS) addPanel(x, z, power, color);
-
-  // Service hallway ceiling panels: narrow cool fixtures along the hallway run.
-  for (const z of [-11.2, -6.3, -1.4])
-    addPanel(-12.0, z, 3.0, "#e8eef8", { w: 0.36, d: 1.15, ceiling: 1.8 });
-
-  // Lower service bay: tall grey room (floor -2.6, ceiling 4.6) with cool
-  // ceiling panels, wall lights, rusty wall pipes, a red standpipe and the
-  // steel frame for the high bar-grating gallery (grating_texture.png).
-  const BAY_FLOOR = -2.6, BAY_CEIL = 4.6, DECK_Y = 0.2, FR = 0.08;
-  addPanel(-13.2, 2.8, 7.5, "#dfe9f5", { w: 1.2, d: 0.7, ceiling: BAY_CEIL });
-  addPanel(-10.4, 6.7, 5.5, "#dfe9f5", { w: 1.0, d: 0.66, ceiling: BAY_CEIL });
-  addPanel(-12.5, 10.3, 6.5, "#dfe9f5", { w: 1.1, d: 0.7, ceiling: BAY_CEIL });
-  // Small lamps under the grating decks and the upper landing.
-  const addUnderLight = (x, z, power, ceiling) => {
-    addBox("dark", [0.5, 0.03, 0.5], [x, ceiling - 0.015, z]);
-    addBox("light", [0.34, 0.02, 0.34], [x, ceiling - 0.04, z]);
-    const light = new THREE.PointLight("#dfe9f5", power, 0, 1.6);
-    light.position.set(x, ceiling - 0.85, z);
-    scene.add(light);
-  };
-  addUnderLight(-10.45, 2.5, 3.5, DECK_Y - 0.10);
-  addUnderLight(-10.0, 6.6, 3.5, DECK_Y - 0.10);
-  addUnderLight(-12.5, 10.2, 3.5, -0.10);
-  // Square wall lights under the gallery and on the west wall.
-  addBox("dark", [0.42, 0.42, 0.05], [-10.9, -0.8, 0.83]);
-  addBox("light", [0.3, 0.3, 0.03], [-10.9, -0.8, 0.86]);
-  addBox("dark", [0.05, 0.42, 0.42], [-15.97, 0.2, 2.6]);
-  addBox("light", [0.03, 0.3, 0.3], [-15.94, 0.2, 2.6]);
-  for (const [x, y, z, power] of [[-10.9, -0.8, 1.35, 2.8], [-15.35, 0.2, 2.6, 3.2]]) {
-    const light = new THREE.PointLight("#dfe9f5", power, 0, 1.6);
-    light.position.set(x, y, z);
-    scene.add(light);
-  }
-  // The wall pipes and the red standpipe are built from map.js now (round, with collision).
-  // High bar-grating gallery (top y = 0.2): window deck and north catwalk.
-  // The grating planes use metre UVs, so the texture repeats every TILE.grating.
-  // One plane per deck: the material is double-sided, so the same single layer
-  // of bars is seen from above and from below (no second underside layer).
-  const addGrating = (x0, x1, z0, z1, y) => {
-    const w = x1 - x0, d = z1 - z0;
-    const g = new THREE.PlaneGeometry(w, d);
-    const uv = g.getAttribute("uv");
-    for (let i = 0; i < uv.count; i++)
-      uv.setXY(i, uv.getX(i) * w, uv.getY(i) * d);
-    g.rotateX(-Math.PI / 2);
-    g.translate((x0 + x1) / 2, y, (z0 + z1) / 2);
-    addPart("grating", g);
-  };
-  const addGratingDeck = (x0, x1, z0, z1, topY) => {
-    // Single layer of bars on the inner panel (visible from both sides).
-    addGrating(x0 + FR, x1 - FR, z0 + FR, z1 - FR, topY - 0.002);
-    // Dark steel perimeter frame rails (0.10 deep).
-    for (const z of [z0 + FR / 2, z1 - FR / 2])
-      addBox("dark", [x1 - x0, 0.10, FR], [(x0 + x1) / 2, topY - 0.05, z]);
-    for (const x of [x0 + FR / 2, x1 - FR / 2])
-      addBox("dark", [FR, 0.10, z1 - z0 - FR * 2], [x, topY - 0.05, (z0 + z1) / 2]);
-    // Joists under the grating.
-    const span = x1 - x0 - FR * 2, n = Math.max(1, Math.round((z1 - z0 - FR * 2) / 0.55));
-    for (let i = 1; i < n; i++)
-      addBox("dark", [span, 0.05, 0.06], [(x0 + x1) / 2, topY - 0.075, z0 + FR + ((z1 - z0 - FR * 2) * i) / n]);
-    // Steel legs down to the bay floor.
-    const cols = x1 - x0 > 2.5 ? [x0 + 0.05, (x0 + x1) / 2, x1 - 0.05] : [x0 + 0.05, x1 - 0.05];
-    const rows = Math.max(1, Math.round((z1 - z0) / 1.4));
-    for (const x of cols) for (let i = 0; i <= rows; i++) {
-      const z = z0 + 0.08 + ((z1 - z0 - 0.16) * i) / rows;
-      addBox("dark", [0.075, topY - 0.10 - BAY_FLOOR, 0.075], [x, (topY - 0.10 + BAY_FLOOR) / 2, z]);
-    }
-  };
-  addGratingDeck(-11.0, -8.26, 0.8, 4.4, DECK_Y);   // deck along the window, east of the open entry
-  addGratingDeck(-11.0, -9.0, 4.4, 9.0, DECK_Y);    // catwalk to the upper landing
-  addGratingDeck(-9.0, -8.26, 5.8, 8.4, DECK_Y);    // the catwalk's step out into window B's reveal
-  // Dark steel handrail on the open (east) side of the concrete stair ramp.
-  const stairPitch = Math.atan2(BAY_FLOOR - DECK_Y, -(3.6 - 9.0));
-  const railX = -14.13, railY = (BAY_FLOOR + DECK_Y) / 2 + 0.86, railZ = 6.3;
-  for (const [dy, thick] of [[0, 0.06], [-0.36, 0.035]]) {
-    const g = new THREE.BoxGeometry(0.05, thick, 5.5);
-    g.rotateX(stairPitch);
-    g.translate(railX, railY + dy, railZ);
-    addPart("dark", g);
-  }
-  for (let i = 0; i <= 5; i++) {
-    const s = 0.08 + (i / 5) * 0.84;
-    addBox("dark", [0.05, 0.86, 0.05], [railX, DECK_Y + (BAY_FLOOR - DECK_Y) * s + 0.43, 9.0 + (3.6 - 9.0) * s]);
-  }
-  // Merge the custom spawn-bay pieces into one mesh per material.
-  for (const [mat, geoms] of bayParts) {
-    const mesh = new THREE.Mesh(mergeGeometries(geoms), materials.get(mat));
-    mesh.name = "spawn-bay-" + mat;
+// ---- Signs, podium holograms, glass ----
+const FACING = { "+z": 0, "-z": Math.PI, "+x": Math.PI / 2, "-x": -Math.PI / 2 };
+function buildSigns(scene) {
+  const animated = [];
+  for (const { picture: name, face, pos, w, h } of SIGNS) {
+    let map;
+    if (name === "logo") {
+      map = new THREE.TextureLoader().load(assets["gronklogo.png"]);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 4;
+    } else map = picture(name);
+    const material = new THREE.MeshBasicMaterial({ map, transparent: name === "logo", color: name === "fanart" ? "#b9aa90" : name === "logo" || name === "closed" ? "#d8d2c6" : "#ffffff" });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
+    mesh.name = `sign-${name}`;
+    mesh.position.set(...pos);
+    mesh.rotation.y = FACING[face];
     scene.add(mesh);
-    geoms.forEach((g) => g.dispose());
+    if (name === "matrix") animated.push((dt) => { map.offset.y = (map.offset.y + dt * 0.12) % 1; });
+  }
+  return animated;
+}
+function buildPodiums(scene, materials) {
+  const dots = dotTexture();
+  dots.repeat.set(52, 1);
+  for (const { x, y, z, yaw, color, text } of PODIUMS) {
+    const tint = materials.get(`glow_${color}`).color, group = new THREE.Group();
+    group.position.set(x, y, z);
+    group.rotation.y = yaw;
+    const cone = new THREE.CylinderGeometry(0.71, 0.79, 0.44, 32, 1, true);
+    cone.translate(0, 0.28, 0);
+    const hologram = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({ map: dots, color: tint, alphaTest: 0.5, side: THREE.DoubleSide, fog: false }));
+    const arc = 1.0, band = new THREE.CylinderGeometry(0.83, 0.83, 0.37, 16, 1, true, -arc / 2, arc);
+    band.translate(0, 0.62, 0);
+    const label = new THREE.Mesh(band, new THREE.MeshBasicMaterial({ map: labelTexture(text), color: tint, alphaTest: 0.5, fog: false }));
+    label.name = `podium-label-${text}`;
+    group.add(hologram, label);
+    scene.add(group);
+  }
+}
+
+export async function buildWorld(scene) {
+  applyAtmosphere(scene);
+  const { materials, ready } = makeMaterials();
+  const [models] = await Promise.all([loadModels(), ready]);
+
+  const baker = new LightBaker(ROOMS, LIGHTS);
+  for (const { x, zHigh, yHigh, zLow, yLow } of RAMPS)
+    baker.fill([x, [yLow - 0.5, yHigh], [Math.min(zHigh, zLow), Math.max(zHigh, zLow)]], 1, false, (px, py, pz) => py < yHigh + ((yLow - yHigh) * (pz - zHigh)) / (zLow - zHigh) - 0.05);
+  for (const { centre, size, grating } of SHADERS) {
+    const box = centre.map((c, i) => [c - size[i] / 2, c + size[i] / 2]);
+    if (grating) baker.addMesh([box[0], [box[1][1] - 0.25, box[1][1]], box[2]]);
+    else baker.addProp(box);
   }
 
-  // ---- GRONK logo sign mounted on the wall above the mirror ----
-  const SIGN_Y = 3.68, SIGN_W = 4.0, SIGN_H = 1.86;
-  const signGroup = new THREE.Group();
-  const signFrame = materials.get("dark");
-  const signPanel = new THREE.Mesh(new THREE.BoxGeometry(SIGN_W, SIGN_H, 0.14), materials.get("sign"));
-  signPanel.position.set(0, SIGN_Y, 11.93); // front face z = 11.86
-  signGroup.add(signPanel);
-  for (const y of [SIGN_Y + SIGN_H / 2 + 0.03, SIGN_Y - SIGN_H / 2 - 0.03]) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(SIGN_W + 0.12, 0.08, 0.18), signFrame);
-    bar.position.set(0, y, 11.92);
-    signGroup.add(bar);
+  const batches = new Batches(baker, materials);
+  buildShell(baker, batches);
+  for (const ramp of RAMPS) buildRamp(ramp, baker, batches);
+  for (const { centre, size, material } of BLOCKS) {
+    const g = boxGeometry(size);
+    g.translate(...centre);
+    batches.add(g, material, batches.zone(...centre));
   }
-  for (const x of [-(SIGN_W / 2 + 0.03), SIGN_W / 2 + 0.03]) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, SIGN_H + 0.1, 0.18), signFrame);
-    bar.position.set(x, SIGN_Y, 11.92);
-    signGroup.add(bar);
+  buildProps(models, batches);
+  for (const pipe of PIPES) buildPipe(pipe, models, batches);
+  { // walkway grating
+    const { x, z, top } = WALKWAY, w = x[1] - x[0], d = z[1] - z[0];
+    const g = new THREE.PlaneGeometry(w - 0.1, d - 0.1, Math.ceil(w / 0.5), 5);
+    const uv = g.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w, uv.getY(i) * d);
+    g.rotateX(-Math.PI / 2);
+    g.translate((x[0] + x[1]) / 2, top - 0.004, (z[0] + z[1]) / 2);
+    batches.add(g, "grating", "bay");
   }
-  const logoTexture = new THREE.TextureLoader().load(assets["gronklogo.png"]);
-  logoTexture.colorSpace = THREE.SRGBColorSpace;
-  logoTexture.anisotropy = 4;
-  const logoW = 3.36;
-  const logoMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(logoW, logoW * 772 / 2037),
-    new THREE.MeshBasicMaterial({ map: logoTexture, transparent: true, alphaTest: 0.05, depthWrite: false })
-  );
-  logoMesh.name = "gronk-logo";
-  logoMesh.rotation.y = Math.PI; // face into the room (-z)
-  logoMesh.position.set(0, SIGN_Y, 11.858);
-  signGroup.add(logoMesh);
-  for (const sx of [-1, 1]) for (const sy of [-1, 1]) { // corner mounting bolts
-    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.04, 8), signFrame);
-    bolt.rotation.x = Math.PI / 2;
-    bolt.position.set(sx * 1.88, SIGN_Y + sy * 0.8, 11.85);
-    signGroup.add(bolt);
+  batches.build(scene);
+  for (const { x, y, z } of PANES) {
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(x[1] - x[0], y[1] - y[0], 0.03), materials.get("glass"));
+    pane.position.set((x[0] + x[1]) / 2, (y[0] + y[1]) / 2, z);
+    scene.add(pane);
   }
-  scene.add(signGroup);
+  buildPodiums(scene, materials);
+  const animated = buildSigns(scene);
 
-  // ---- Mirror mounted against the back lobby wall (plane z = MIRROR_Z) ----
-  // It is a real planar reflection: a virtual camera mirrored behind the
-  // glass renders the actual room and the actual monkey, so left/right and
-  // every movement line up like a real mirror.
-  const mirrorGroup = new THREE.Group();
-  mirrorGroup.position.set(0, 0, MIRROR_Z);
-  const mirrorTarget = new THREE.WebGLRenderTarget(1024, 1024, { samples: 4 });
-  mirrorTarget.texture.colorSpace = THREE.SRGBColorSpace;
+  // Gates move, so each one is its own mesh.
+  const gateMeshes = GATES.map((gate) => {
+    const group = new THREE.Group();
+    group.name = `gate-${gate.id}`;
+    turn.setFromAxisAngle(UP, gate.yaw);
+    matrix.compose(new THREE.Vector3(gate.x, gate.y, gate.z), turn, new THREE.Vector3(gate.width / 3, 1, 1));
+    for (const { geometry, material } of models.get("gate")) group.add(new THREE.Mesh(batches.lit(placed(geometry, matrix)), materials.get(material)));
+    scene.add(group);
+    return group;
+  });
+
+  // The monkey is the only thing lit live: one soft sky light tinted by the baked light around it.
+  const sky = new THREE.HemisphereLight("#ffffff", "#ffffff", Math.PI * 0.72);
+  const key = new THREE.DirectionalLight("#ffffff", 1.7);
+  key.position.set(0.5, 1, -0.6);
+  scene.add(sky, key);
+  const above = [0, 0, 0], below = [0, 0, 0], wantSky = new THREE.Color(), wantGround = new THREE.Color();
+  function update(dt, at) {
+    for (const step of animated) step(dt);
+    baker.sample(at.x, at.y, at.z, 0, 1, 0, false, above);
+    baker.sample(at.x, at.y, at.z, 0, -1, 0, false, below);
+    const blend = Math.min(1, dt * 6);
+    sky.color.lerp(wantSky.setRGB(...above.map((v) => tone(v) * 0.85)), blend);
+    sky.groundColor.lerp(wantGround.setRGB(...above.map((v, i) => tone(v * 0.45 + below[i] * 0.4))), blend);
+    key.color.copy(sky.color);
+  }
+  return { mirror: buildMirror(scene, materials), gateMeshes, update };
+}
+
+// ---- Mirror ----
+// A real planar reflection: a virtual camera behind the glass draws the actual room and monkey,
+// so left/right and every movement line up like a real mirror. The glass faces north (-z).
+function buildMirror(scene, materials) {
+  const group = new THREE.Group();
+  group.position.set(MIRROR.x, 0.06, MIRROR.z);
+  const target = new THREE.WebGLRenderTarget(1024, 1024, { samples: 4 });
+  target.texture.colorSpace = THREE.SRGBColorSpace;
   const textureMatrix = new THREE.Matrix4();
-  const mirrorMaterial = new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     name: "gronk-mirror",
-    uniforms: {
-      tDiffuse: { value: mirrorTarget.texture },
-      textureMatrix: { value: textureMatrix },
-      tint: { value: new THREE.Color("#e4edf5") }
-    },
+    uniforms: { tDiffuse: { value: target.texture }, textureMatrix: { value: textureMatrix }, tint: { value: new THREE.Color("#e4edf5") } },
     vertexShader: `
       uniform mat4 textureMatrix;
       varying vec4 vUv;
@@ -434,107 +475,83 @@ async function buildWorld(scene) {
         #include <colorspace_fragment>
       }`
   });
-  const glass = new THREE.Mesh(new THREE.PlaneGeometry(MIRROR_WIDTH, MIRROR_HEIGHT), mirrorMaterial);
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(MIRROR.width, MIRROR.height), material);
   glass.name = "mirror-glass";
-  glass.rotation.y = Math.PI; // face into the lobby (-z)
-  glass.position.set(0, MIRROR_HEIGHT / 2, 0);
-  mirrorGroup.add(glass);
-  const frameMaterial = materials.get("dark");
-  const bar = (w, h, d, x, y) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), frameMaterial);
-    mesh.position.set(x, y, 0.02);
-    mirrorGroup.add(mesh);
+  glass.rotation.y = Math.PI;
+  glass.position.set(0, MIRROR.height / 2, 0);
+  group.add(glass);
+  const frame = new THREE.MeshBasicMaterial({ map: materials.get("dark").map, color: "#3b342b" });
+  const bar = (w, h, x, y) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.09), frame);
+    mesh.position.set(x, y, 0);
+    group.add(mesh);
   };
-  bar(MIRROR_WIDTH + 0.2, 0.1, 0.1, 0, MIRROR_HEIGHT + 0.05);
-  bar(MIRROR_WIDTH + 0.2, 0.1, 0.1, 0, 0.05);
-  bar(0.1, MIRROR_HEIGHT + 0.1, 0.1, -(MIRROR_WIDTH / 2 + 0.05), MIRROR_HEIGHT / 2);
-  bar(0.1, MIRROR_HEIGHT + 0.1, 0.1, MIRROR_WIDTH / 2 + 0.05, MIRROR_HEIGHT / 2);
-  scene.add(mirrorGroup);
-  mirrorGroup.updateMatrixWorld(true);
+  bar(MIRROR.width + 0.18, 0.09, 0, MIRROR.height + 0.04); bar(MIRROR.width + 0.18, 0.09, 0, -0.01);
+  for (const s of [-1, 1]) bar(0.09, MIRROR.height + 0.1, s * (MIRROR.width / 2 + 0.045), MIRROR.height / 2);
+  scene.add(group);
+  group.updateMatrixWorld(true);
 
-  const mirrorCamera = new THREE.PerspectiveCamera();
-  const mirrorNormal = new THREE.Vector3(0, 0, -1); // points out of the wall into the lobby
-  const mirrorPoint = new THREE.Vector3(0, 0, MIRROR_Z);
-  const mirrorPlane = new THREE.Plane();
-  const clipPlane = new THREE.Vector4();
-  const clipQ = new THREE.Vector4();
-  const lookForward = new THREE.Vector3();
-  const lookUp = new THREE.Vector3();
+  const camera = new THREE.PerspectiveCamera();
+  const normal = new THREE.Vector3(0, 0, -1), pointOnGlass = new THREE.Vector3(0, 0, MIRROR.z);
+  const plane = new THREE.Plane(), clipPlane = new THREE.Vector4(), clipQ = new THREE.Vector4();
+  const lookForward = new THREE.Vector3(), lookUp = new THREE.Vector3(), toGlass = new THREE.Vector3();
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
-  // viewPos / viewQuat: the viewer's eye in world space; projectionMatrix:
-  // the main camera's clean perspective projection.
-  function updateMirror(viewPos, viewQuat, projectionMatrix, near, far) {
-    mirrorGroup.updateMatrixWorld(true);
-    // Mirror the viewpoint across z = MIRROR_Z.
-    mirrorCamera.position.set(viewPos.x, viewPos.y, 2 * MIRROR_Z - viewPos.z);
-    lookForward.set(0, 0, -1).applyQuaternion(viewQuat);
-    lookForward.z = -lookForward.z;
-    lookUp.set(0, 1, 0).applyQuaternion(viewQuat);
-    lookUp.z = -lookUp.z;
-    mirrorCamera.up.copy(lookUp);
-    mirrorCamera.lookAt(
-      mirrorCamera.position.x + lookForward.x,
-      mirrorCamera.position.y + lookForward.y,
-      mirrorCamera.position.z + lookForward.z
-    );
-    mirrorCamera.near = near;
-    mirrorCamera.far = far;
-    mirrorCamera.updateMatrixWorld();
-    mirrorCamera.projectionMatrix.copy(projectionMatrix);
-    // The reflected image is horizontally flipped; mirror the view offset too.
-    mirrorCamera.projectionMatrix.elements[8] *= -1;
-    mirrorCamera.projectionMatrix.elements[12] *= -1;
-    mirrorCamera.projectionMatrixInverse.copy(mirrorCamera.projectionMatrix).invert();
-    // Projective texture matrix: maps each point of the glass to its texel.
-    textureMatrix.copy(bias)
-      .multiply(mirrorCamera.projectionMatrix)
-      .multiply(mirrorCamera.matrixWorldInverse)
-      .multiply(glass.matrixWorld);
-    // Oblique near plane = the mirror plane, so the wall behind the glass
-    // never blocks the reflected view.
-    mirrorPlane.setFromNormalAndCoplanarPoint(mirrorNormal, mirrorPoint).applyMatrix4(mirrorCamera.matrixWorldInverse);
-    clipPlane.set(mirrorPlane.normal.x, mirrorPlane.normal.y, mirrorPlane.normal.z, mirrorPlane.constant);
-    const e = mirrorCamera.projectionMatrix.elements;
-    clipQ.x = (Math.sign(clipPlane.x) + e[8]) / e[0];
-    clipQ.y = (Math.sign(clipPlane.y) + e[9]) / e[5];
-    clipQ.z = -1.0;
-    clipQ.w = (1.0 + e[10]) / e[14];
-    clipPlane.multiplyScalar(2.0 / clipPlane.dot(clipQ));
-    e[2] = clipPlane.x;
-    e[6] = clipPlane.y;
-    e[10] = clipPlane.z + 1.0;
-    e[14] = clipPlane.w;
-    mirrorCamera.projectionMatrixInverse.copy(mirrorCamera.projectionMatrix).invert();
-  }
-
-  // Render the room from the mirrored viewpoint into the mirror texture.
-  // The caller shows the monkey's head while this runs (VR hides it from the
-  // player's own eyes) and restores it before the normal view is drawn.
-  function renderMirror(renderer, sceneToRender) {
-    const oldTarget = renderer.getRenderTarget();
-    const xrEnabled = renderer.xr.enabled;
-    renderer.xr.enabled = false;
-    mirrorGroup.visible = false;
-    renderer.setRenderTarget(mirrorTarget);
-    renderer.state.buffers.depth.setMask(true);
-    renderer.render(sceneToRender, mirrorCamera);
-    renderer.setRenderTarget(oldTarget);
-    renderer.xr.enabled = xrEnabled;
-    mirrorGroup.visible = true;
-  }
-
   return {
-    mirror: {
-      target: mirrorTarget,
-      camera: mirrorCamera,
-      group: mirrorGroup,
-      glass,
-      material: mirrorMaterial,
-      update: updateMirror,
-      render: renderMirror
+    target, camera, group, glass, material,
+    // Only worth drawing when the viewer is in front of the glass, near it, and roughly facing it.
+    inView(viewPos, viewQuat) {
+      toGlass.set(MIRROR.x - viewPos.x, MIRROR.height / 2 - viewPos.y, MIRROR.z - viewPos.z);
+      const distance = toGlass.length();
+      if (toGlass.z <= 0.02 || distance > 11) return false;
+      if (distance < 2.5) return true;
+      return lookForward.set(0, 0, -1).applyQuaternion(viewQuat).dot(toGlass) / distance > 0.2;
+    },
+    // viewPos / viewQuat: the viewer's eye in world space; projectionMatrix: the main camera's projection.
+    update(viewPos, viewQuat, projectionMatrix, near, far) {
+      camera.position.set(viewPos.x, viewPos.y, 2 * MIRROR.z - viewPos.z);
+      lookForward.set(0, 0, -1).applyQuaternion(viewQuat);
+      lookForward.z = -lookForward.z;
+      lookUp.set(0, 1, 0).applyQuaternion(viewQuat);
+      lookUp.z = -lookUp.z;
+      camera.up.copy(lookUp);
+      camera.lookAt(camera.position.x + lookForward.x, camera.position.y + lookForward.y, camera.position.z + lookForward.z);
+      camera.near = near;
+      camera.far = far;
+      camera.updateMatrixWorld();
+      camera.projectionMatrix.copy(projectionMatrix);
+      // The reflected image is horizontally flipped; mirror the view offset too.
+      camera.projectionMatrix.elements[8] *= -1;
+      camera.projectionMatrix.elements[12] *= -1;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      // Maps each point of the glass to its place in the reflected picture.
+      textureMatrix.copy(bias).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse).multiply(glass.matrixWorld);
+      // Cut off everything behind the glass, so the wall never blocks the reflected view.
+      plane.setFromNormalAndCoplanarPoint(normal, pointOnGlass).applyMatrix4(camera.matrixWorldInverse);
+      clipPlane.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
+      const e = camera.projectionMatrix.elements;
+      clipQ.x = (Math.sign(clipPlane.x) + e[8]) / e[0];
+      clipQ.y = (Math.sign(clipPlane.y) + e[9]) / e[5];
+      clipQ.z = -1.0;
+      clipQ.w = (1.0 + e[10]) / e[14];
+      clipPlane.multiplyScalar(2.0 / clipPlane.dot(clipQ));
+      e[2] = clipPlane.x;
+      e[6] = clipPlane.y;
+      e[10] = clipPlane.z + 1.0;
+      e[14] = clipPlane.w;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    },
+    // The caller shows the monkey's head while this runs (VR hides it from the player's own eyes).
+    render(renderer, sceneToRender) {
+      const oldTarget = renderer.getRenderTarget(), xrEnabled = renderer.xr.enabled;
+      renderer.xr.enabled = false;
+      group.visible = false;
+      renderer.setRenderTarget(target);
+      renderer.state.buffers.depth.setMask(true);
+      renderer.render(sceneToRender, camera);
+      renderer.setRenderTarget(oldTarget);
+      renderer.xr.enabled = xrEnabled;
+      group.visible = true;
     }
   };
 }
-
-export { SKY, applyAtmosphere, buildWorld };

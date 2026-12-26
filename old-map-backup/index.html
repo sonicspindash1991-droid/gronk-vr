@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gronk</title>
+<link rel="icon" href="./favicon.png" type="image/png">
+<!--
+  gronk. Same layout as the GitHub repository: index.html, the model, sounds
+  and textures sit side by side, with the game code in scripts/ and vendor/.
+  - Text and buttons: the <body> section just below the styles.
+  - Look of the start screen: the <style> section.
+  - Monkey colors: scripts/colors.js
+  - The map: scripts/map.js (centre x,y,z / size x,y,z / material, in metres).
+  - Texture size and lights: scripts/world.js
+  - Movement feel and body collision: TUNING in scripts/locomotion.js
+  - Arms, fingers, thumb and body tilt: the values at the top of scripts/monkey.js
+  - File names of the model, sounds and textures: scripts/assets.js
+  VR only starts from a web address that begins with https:// (or localhost),
+  not from a file opened straight off a disk.
+-->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f14; }
+  body { font-family: "Comic Sans MS", "Comic Sans", "Comic Neue", cursive; color: #1d1a2b; }
+  #game { position: fixed; inset: 0; }
+  #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+          justify-content: space-between; padding: 24px; box-sizing: border-box; pointer-events: none; }
+  .panel { background: #fffbea; border-radius: 18px; padding: 12px 22px; margin: 0;
+           box-shadow: 0 8px 18px rgba(0,0,0,.2); text-align: center; font-size: 18px; }
+  h1.panel { font-size: 48px; }
+  #bottom { pointer-events: auto; width: 100%; max-width: 680px; display: flex;
+            flex-direction: column; align-items: center; gap: 20px; }
+  #colors { display: flex; align-items: center; gap: 16px; font-weight: bold; }
+  #swatches { display: flex; gap: 16px; }
+  .swatch { width: 48px; height: 48px; border-radius: 50%; border: 4px solid #fffbea; cursor: pointer; }
+  .swatch[aria-pressed="true"] { outline: 4px solid #1d1a2b; transform: scale(1.1); }
+  #activate-vr { width: 100%; padding: 32px; font: inherit; font-size: 56px; font-weight: bold;
+                 text-transform: uppercase; color: #1d1a2b; background: #ffd21f;
+                 border: 8px solid #1d1a2b; border-radius: 28px; box-shadow: 0 10px 0 0 #1d1a2b; cursor: pointer; }
+  #activate-vr:disabled { opacity: .6; cursor: wait; }
+  @media(max-width: 600px) { #menu { padding: 14px; } #bottom { gap: 12px; } #activate-vr { font-size: 30px; padding: 20px 12px; } #colors { flex-direction: column; gap: 8px; } .panel { font-size: 14px; } }
+  #activate-vr:active { transform: translateY(8px); box-shadow: none; }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Comic+Neue:wght@400;700&display=swap">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js", "three/addons/loaders/FBXLoader.js": "./vendor/fbx-loader.js", "three/addons/loaders/OBJLoader.js": "./vendor/obj-loader.js", "three/addons/utils/SkeletonUtils.js": "./vendor/skeleton-utils.js" } }
+</script>
+</head>
+<body>
+<div id="game"></div>
+<div id="menu">
+  <h1 class="panel">gronk</h1>
+  <div id="bottom">
+    <div id="colors" class="panel"><span>Monkey color</span><div id="swatches"></div></div>
+    <button id="activate-vr" type="button" disabled>Loading your monkey…</button>
+    <p id="loading" role="status" class="panel">Loading model and textures…</p>
+    <p id="no-vr" class="panel" hidden>VR isn't available here. Open this page in the Meta Quest Browser, in its own tab, then press the big button.</p>
+    <p class="panel">Push off the ground and walls with your hands to move, and swing down fast to jump.
+      Trigger curls your index finger, grip curls your other fingers, pressing A/B or X/Y folds your thumb. Right stick turns.
+      Allow the microphone and your monkey's mouth moves when you talk.</p>
+  </div>
+</div>
+<script type="module" src="./scripts/main.js"></script>
+</body>
+</html>

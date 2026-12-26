@@ -3,6 +3,7 @@ import { createPlayer, respawn, resetHands, stepPlayer } from "./locomotion.js";
 import { MAP_BOXES, QUIET_BOXES, METAL_BOXES, SPAWN } from "./map.js";
 import { Monkey, loadMonkey } from "./monkey.js";
 import { applyAtmosphere, buildWorld } from "./world.js";
+import { createGates } from "./gates.js";
 import { bootProgress, advancePlayer, contactFeedback, fingerTargets, mouthOpen, touchesQuiet, touchesMetal } from "./rules.js";
 import assets from "./assets.js";
 var SNAP_TURN = Math.PI / 6;
@@ -27,7 +28,9 @@ async function createGame(container, options) {
   renderer.xr.setReferenceSpaceType("local-floor");
   container.appendChild(renderer.domElement);
   const scene = new THREE3.Scene;
-  const { mirror } = await buildWorld(scene);
+  const { mirror, gateMeshes, update: updateWorld } = await buildWorld(scene);
+  const gates = createGates();
+  gates.gates.forEach((g, i) => { g.mesh = gateMeshes[i]; });
   const camera = new THREE3.PerspectiveCamera(65, container.clientWidth / Math.max(1, container.clientHeight), 0.08, 100);
   const rig = new THREE3.Group;
   rig.add(camera);
@@ -92,7 +95,7 @@ async function createGame(container, options) {
         introGroup.visible = false;
         respawn(state, SPAWN);
         lastHandTouch = [false, false];
-        yaw = 0;
+        yaw = SPAWN.yaw;
         turnArmed = true;
         container.dataset.phase = "playing";
         applyAtmosphere(scene);
@@ -100,7 +103,7 @@ async function createGame(container, options) {
     }
   }
   const state = createPlayer(SPAWN);
-  let yaw = 0;
+  let yaw = SPAWN.yaw;
   let turnArmed = true;
   let last = 0;
   let ready = false;
@@ -120,6 +123,18 @@ async function createGame(container, options) {
     tmp.set(p.x, p.y, p.z).applyAxisAngle(UP2, yaw);
     return { x: tmp.x, y: tmp.y, z: tmp.z };
   };
+  // Only the boxes near the player matter each frame; the list is refreshed as the player moves.
+  const NEAR = 4;
+  let nearBoxes = MAP_BOXES;
+  let nearAt = null;
+  function boxesNear(p) {
+    if (nearAt && Math.hypot(p.x - nearAt.x, p.y - nearAt.y, p.z - nearAt.z) < 1) return nearBoxes;
+    nearAt = { ...p };
+    const moving = new Set(gates.gates.map((g) => g.gate.box));
+    nearBoxes = MAP_BOXES.filter((b) => moving.has(b) || (p.x > b.min.x - NEAR && p.x < b.max.x + NEAR
+      && p.y > b.min.y - NEAR && p.y < b.max.y + NEAR && p.z > b.min.z - NEAR && p.z < b.max.z + NEAR));
+    return nearBoxes;
+  }
   function stepVR(frame, dt) {
     const space = renderer.xr.getReferenceSpace();
     const viewer = space ? frame.getViewerPose(space) : null;
@@ -161,7 +176,9 @@ async function createGame(container, options) {
       const grip = grips[i];
       input.hands[i] = grip ? toWorldAxes(grip.transform.position) : null;
     }
-    advancePlayer(introActive, state, input, MAP_BOXES, dt, SPAWN, stepPlayer);
+    const headAt = { x: state.pos.x + input.head.x, y: state.pos.y + input.head.y, z: state.pos.z + input.head.z };
+    if (!introActive && gates.update(dt, state.hands.map((h) => (h.init ? h.pos : null)), headAt)) playStep(metalStepSounds);
+    advancePlayer(introActive, state, input, boxesNear(headAt), dt, SPAWN, stepPlayer);
     // Every surface vibrates; metal blocks play the metal step sounds and
     // everything else plays the concrete ones, except blocks marked quiet in map.js.
     for (let i = 0; i < 2; i++) {
@@ -257,8 +274,7 @@ async function createGame(container, options) {
       return;
     }
     const angle = 0.6 + Math.sin(t * 0.25) * 0.7;
-    // Orbit in front of the monkey, clear of the pillars; the low desk now sits
-    // against the right wall. Looks back toward the monkey, mirror and wall sign.
+    // Orbit in front of the monkey, looking back at it with the computer desk behind.
     camera.position.set(SPAWN.x + Math.sin(angle) * 1.7, 1.15, SPAWN.z + 0.1 - Math.cos(angle) * 1.7);
     camera.lookAt(SPAWN.x, 0.3, SPAWN.z + 0.25);
     pose.headPos.set(SPAWN.x, player.bodyBottom + 0.01 + Math.sin(t * 2) * 0.008, SPAWN.z);
@@ -304,12 +320,15 @@ async function createGame(container, options) {
       camera.getWorldPosition(mirrorViewPos);
       camera.getWorldQuaternion(mirrorViewQuat);
     }
-    mirror.update(mirrorViewPos, mirrorViewQuat, camera.projectionMatrix, camera.near, camera.far);
-    // In VR the head is hidden from the player's own eyes, but it must be
-    // visible in the mirror. Restore the main-view visibility before drawing.
-    player.setHeadVisible(true);
-    mirror.render(renderer, scene);
-    player.setHeadVisible(!inVR);
+    updateWorld(Math.min(dt, 0.1), pose.headPos);
+    if (mirror.inView(mirrorViewPos, mirrorViewQuat)) {
+      mirror.update(mirrorViewPos, mirrorViewQuat, camera.projectionMatrix, camera.near, camera.far);
+      // In VR the head is hidden from the player's own eyes, but it must be
+      // visible in the mirror. Restore the main-view visibility before drawing.
+      player.setHeadVisible(true);
+      mirror.render(renderer, scene);
+      player.setHeadVisible(!inVR);
+    }
     renderer.render(scene, camera);
     if (!ready) {
       ready = true;
@@ -329,12 +348,12 @@ async function createGame(container, options) {
   const onStart = () => {
     respawn(state, SPAWN);
     lastHandTouch = [false, false];
-    yaw = 0;
+    yaw = SPAWN.yaw;
     turnArmed = true;
     camera.position.set(0, 0, 0);
     camera.quaternion.identity();
     rig.position.set(SPAWN.x, SPAWN.y, SPAWN.z);
-    rig.rotation.set(0, 0, 0);
+    rig.rotation.set(0, yaw, 0);
     last = 0;
     startIntro();
     options.onSessionChange(true);
@@ -351,7 +370,7 @@ async function createGame(container, options) {
   renderer.xr.addEventListener("sessionstart", onStart);
   renderer.xr.addEventListener("sessionend", onEnd);
   if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-    window.__gronk = { state, player, mirror, startIntro, updateIntro,
+    window.__gronk = { state, player, mirror, gates, boxesNear, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
       stepVR, renderer, scene, rig, camera,

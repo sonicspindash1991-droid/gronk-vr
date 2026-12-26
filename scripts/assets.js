@@ -1,5 +1,6 @@
 // File names of the model, textures and sounds, relative to index.html.
 // Same places as in the GitHub repository. Rename a file? Change it here.
+// The map's prop models are in models/ and are loaded by name (see world.js).
 export default {
   "Gronk_PlayerModel.fbx": "./Gronk_PlayerModel.fbx",
   "crate.obj": "./crate.obj",
@@ -11,6 +12,13 @@ export default {
   "metal_texture.png": "./metal_texture.png",
   "grating_texture.png": "./grating_texture.png",
   "wood_texture.png": "./wood_texture.png",
+  "plaster.jpg": "./textures/plaster.jpg",
+  "floor_slabs.jpg": "./textures/floor_slabs.jpg",
+  "rust.jpg": "./textures/rust.jpg",
+  "worn_paint.jpg": "./textures/worn_paint.jpg",
+  "rusty_steel.jpg": "./textures/rusty_steel.jpg",
+  "crate_wood.jpg": "./textures/crate_wood.jpg",
+  "weave.jpg": "./textures/weave.jpg",
   "gronklogo.png": "./gronklogo.png",
   "bootup.wav": "./bootup.wav",
   "concretestep1.wav": "./concretestep1.wav",
