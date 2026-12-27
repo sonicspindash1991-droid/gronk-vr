@@ -171,7 +171,7 @@ export function createVoice({ id, send, onStatus = () => {} }) {
     setPlayers(list) { players = list; match(); },
     // Once a frame. head, forward and up: our own ears. where(id): that player's head, or null while unknown.
     update(head, forward, up, where) {
-      if (!context || !peers.size) return;
+      if (!context) return; // Rictus is heard with these ears too, also without other players
       const ears = context.listener;
       place(ears, head.x, head.y, head.z);
       if (ears.forwardX) {

@@ -441,7 +441,10 @@ export async function buildWorld(scene) {
     for (const object of areas) object.visible = everything || seen.has(object.userData.zone);
   }
 
-  // The monkey is the only thing lit live: one soft sky light tinted by the baked light around it.
+  // Can something standing at b be seen by an eye at a? Only as precise as the VIEWS list in map.js.
+  const sees = (a, b) => VIEWS[batches.zone(a.x, a.y, a.z)].includes(batches.zone(b.x, b.y, b.z));
+
+  // The monkeys and Rictus are the only things lit live: one soft sky light tinted by the baked light around it.
   const sky = new THREE.HemisphereLight("#ffffff", "#ffffff", Math.PI * 0.72);
   const key = new THREE.DirectionalLight("#ffffff", 1.7);
   key.position.set(0.5, 1, -0.6);
@@ -458,7 +461,7 @@ export async function buildWorld(scene) {
     sky.groundColor.lerp(wantGround.setRGB(...above.map((v, i) => tone(v * 0.45 + below[i] * 0.4))), blend);
     key.color.copy(sky.color);
   }
-  return { mirror: buildMirror(scene, materials), gateMeshes, glass, keys, update };
+  return { mirror: buildMirror(scene, materials), gateMeshes, glass, keys, sees, update };
 }
 
 // ---- Mirror ----

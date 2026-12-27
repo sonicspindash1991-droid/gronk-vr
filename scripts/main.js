@@ -1,13 +1,11 @@
-// The home page: Play, Spectate (computers only) and the fur colours.
-import { MONKEY_COLORS } from "./colors.js";
+// The home page: Play and Spectate (computers only).
 import { createGame, isVRSupported } from "./game.js";
-import { change, settings } from "./settings.js";
+import { settings } from "./settings.js";
 
 const menu = document.getElementById("menu");
 const play = document.getElementById("play");
 const spectate = document.getElementById("spectate");
 const note = document.getElementById("note");
-const swatches = document.getElementById("swatches");
 
 // A headset's browser can pretend to be a desktop one, so look for its name as well as for a real mouse.
 function isComputer() {
@@ -28,29 +26,7 @@ const NO_VR = computer
   ? "Playing needs a VR headset. On a computer, you can look around with Spectate."
   : "Playing needs a VR headset. Open this page in the Meta Quest Browser and press Play.";
 
-let color = settings.color ?? MONKEY_COLORS[Math.floor(Math.random() * MONKEY_COLORS.length)].hex;
 let game;
-function drawSwatches() {
-  swatches.replaceChildren(...MONKEY_COLORS.map((option) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "swatch";
-    button.title = option.name;
-    button.setAttribute("aria-label", option.name);
-    button.setAttribute("aria-pressed", String(option.hex === color));
-    button.style.backgroundColor = option.hex;
-    button.onclick = () => {
-      color = option.hex;
-      change("color", color);
-      game?.setColor(color);
-      drawSwatches();
-      swatches.querySelector('[aria-pressed="true"]')?.focus();
-    };
-    return button;
-  }));
-}
-drawSwatches();
-
 const vrReady = isVRSupported();
 vrReady.then((ok) => { if (!ok) say(NO_VR); });
 
@@ -79,8 +55,7 @@ play.onclick = async () => {
 
 try {
   game = await createGame(document.getElementById("game"), {
-    color,
-    onColorChange(hex) { color = hex; drawSwatches(); },
+    color: settings.color, // the last one mixed at the computer
     onSessionChange(active) { menu.hidden = active; }
   });
   play.disabled = false;

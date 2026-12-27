@@ -379,11 +379,12 @@ block([-2, -0.54, 23.4], [1.3, 0.08, 0.3], "black", false); block([-2, -0.585, 2
 for (const [y, shift] of [[-0.425, 0], [-0.285, 0.21]]) stripes([-2, y, 22.985], [3.1, 0.14, 0.03], shift);
 
 // ================= Collision boxes =================
-function toBox({ centre: [x, y, z], size: [sx, sy, sz], pitch = 0, kind }) {
+function toBox({ centre: [x, y, z], size: [sx, sy, sz], pitch = 0, kind, grating }) {
   const c = Math.cos(pitch), s = Math.sin(pitch), hx = sx / 2, hy = sy / 2, hz = sz / 2;
   const ey = Math.abs(hy * c) + Math.abs(hz * s), ez = Math.abs(hy * s) + Math.abs(hz * c);
   return {
-    kind, centre: { x, y, z }, half: { x: hx, y: hy, z: hz },
+    kind, clear: Boolean(grating) || kind === "quiet", // clear = can be looked through
+    centre: { x, y, z }, half: { x: hx, y: hy, z: hz },
     min: { x: x - hx, y: y - ey, z: z - ez }, max: { x: x + hx, y: y + ey, z: z + ez },
     ...(pitch ? { cos: c, sin: s } : {})
   };

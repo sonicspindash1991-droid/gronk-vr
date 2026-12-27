@@ -9,7 +9,7 @@ import { isHost, isPublic, publicRoom, roomTopic, seats, validCode } from "./net
 // state is "SOLO", "JOINING", "ONLINE", "FULL" or "ERROR".
 export function createNet(events = {}) {
   const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(36).padStart(2, "0")).join("");
-  let client = null, channel = null, room = null, joined = false, attempt = 0, color = "#ffffff", others = [], joinedAt = 0;
+  let client = null, channel = null, room = null, joined = false, attempt = 0, color = "#ffffff", others = [], order = [], joinedAt = 0;
   const status = { room: null, state: "SOLO", players: 1 };
   function report(state, players = 1) {
     Object.assign(status, { room: state === "ONLINE" || state === "JOINING" ? room : null, state, players });
@@ -18,7 +18,7 @@ export function createNet(events = {}) {
   function drop() {
     attempt++;
     const old = channel;
-    channel = null; joined = false; room = null;
+    channel = null; joined = false; room = null; order = [];
     if (others.length) { others = []; events.onPlayers?.([]); }
     if (old && client) void client.removeChannel(old).catch?.(() => {});
   }
@@ -59,6 +59,7 @@ export function createNet(events = {}) {
       }
       const before = new Set(others.map((p) => p.id)), wasJoined = joined;
       joined = true;
+      order = inside;
       others = all.filter((m) => m.id !== id && inside.includes(m.id)).map(({ id, color }) => ({ id, color }));
       report("ONLINE", others.length + 1);
       events.onPlayers?.(others);
@@ -81,6 +82,7 @@ export function createNet(events = {}) {
   return {
     id, status,
     get others() { return others; },
+    get order() { return order; }, // everybody's id, you included, longest in the room first
     join(code) { open(code, isPublic(code) ? Number(code.slice(6)) + 1 : 0); },
     joinPublic() { open(publicRoom(1), 2); },
     leave() { if (!channel) return; drop(); report("SOLO"); },

@@ -13,6 +13,8 @@ import { createNet } from "./net.js";
 import { NET } from "./netconfig.js";
 import { createVoice } from "./voice.js";
 import { createSmoother, moved, packPose, unpackPose } from "./netcode.js";
+import { createRictus } from "./rictus.js";
+import { KILL } from "./rictus_brain.js";
 var SMOOTH_TURN = Math.PI / 6; // radians per second for each step of TURN SPEED
 var CURL_SPEED = 18;
 var UP2 = new THREE3.Vector3(0, 1, 0);
@@ -35,8 +37,12 @@ async function createGame(container, options) {
   renderer.xr.setReferenceSpaceType("local-floor");
   container.appendChild(renderer.domElement);
   const scene = new THREE3.Scene;
-  const { mirror, gateMeshes, glass, keys, update: updateWorld } = await buildWorld(scene);
   const gates = createGates();
+  let audio = null, rictusNews = false; // audio: the page's sound output, once Play has been pressed
+  const [{ mirror, gateMeshes, glass, keys, sees, update: updateWorld }, rictus] = await Promise.all([buildWorld(scene), createRictus(scene, {
+    gateOpen: (i) => gates.gates[i].open > 0.85, context: () => audio,
+    onCatch(id) { if (id === net.id) startDying(); }, onState() { rictusNews = true; }
+  })]);
   const playGateSounds = createGateSounds();
   const playGlassSound = createGlassSounds();
   gates.gates.forEach((g, i) => { g.mesh = gateMeshes[i]; });
@@ -49,7 +55,7 @@ async function createGame(container, options) {
   // The computer at spawn: fingertips press its keys (see computer.js).
   const applySettings = () => { mirror.glass.visible = settings.mirror; voice.apply(); };
   const computer = createComputer(keys, {
-    onColor(hex) { player.setColor(hex); net.setColor(hex); options.onColorChange?.(hex); },
+    onColor(hex) { player.setColor(hex); net.setColor(hex); },
     onChange: applySettings,
     onPress(hand) { playSound(keySound, "keys"); buzz(hand, 0.35, 18); },
     onJoin(code) { net.join(code); },
@@ -88,6 +94,7 @@ async function createGame(container, options) {
     },
     onEvent(name, data, from) {
       if (name === "voice") { void voice.receive(from, data); return; }
+      if (name === "rictus") { if (from === leader()) rictus.brain.copy(data); return; }
       if (name === "gate" && gates.gates[data?.n]) setGate(gates.gates[data.n], data.t ? 1 : 0);
       else if (name === "glass" && glass.windows[data?.n] && Array.isArray(data.p) && Array.isArray(data.v) && [...data.p, ...data.v].every(Number.isFinite)) {
         const g = glass.windows[data.n];
@@ -133,15 +140,17 @@ async function createGame(container, options) {
     earUp.set(0, 1, 0).applyQuaternion(pose.headQuat);
     voice.update(pose.headPos, earForward, earUp, (id) => {
       const remote = remotes.get(id);
-      return remote?.smoother.quiet < 5 && remote.monkey.group.visible ? remote.pose.headPos : null;
+      return remote?.smoother.quiet < 5 && (remote.monkey.group.visible || remote.gone > 0) ? remote.pose.headPos : null;
     });
   }
   function updateRemotes(dt) {
-    for (const { monkey, smoother, pose: target } of remotes.values()) {
-      const now = smoother.step(dt);
-      monkey.group.visible = Boolean(now) && smoother.quiet < 5; // hide anyone who has gone silent
+    const victim = rictus.victim;
+    for (const [id, remote] of remotes) {
+      const { monkey, smoother, pose: target } = remote, now = smoother.step(dt), caught = victim?.id === id;
+      remote.gone = caught && victim.eaten ? 0.8 : Math.max(0, (remote.gone ?? 0) - dt); // eaten: out of sight until they are back at the start
+      monkey.group.visible = Boolean(now) && smoother.quiet < 5 && !remote.gone; // hide anyone who has gone silent
       if (!monkey.group.visible) continue;
-      target.headPos.fromArray(now.head);
+      if (caught) rictus.held(victim.time, target.headPos); else target.headPos.fromArray(now.head);
       target.headQuat.fromArray(now.headQ);
       now.hands.forEach((hand, i) => {
         if (!hand) { target.hands[i] = null; return; }
@@ -152,6 +161,54 @@ async function createGame(container, options) {
       monkey.setMouth(now.mouth);
       monkey.setPose(target);
     }
+  }
+  // ---- Rictus. One player's game decides what he does: whoever has been in the room longest and can still be heard. ----
+  function leader() {
+    if (net.status.state === "ONLINE") for (const id of net.order) if (id === net.id || (remotes.get(id)?.smoother.quiet ?? 9) < 4) return id;
+    return net.id;
+  }
+  const prey = [];
+  let rictusClock = 0;
+  function updateRictus(dt, playing) {
+    prey.length = 0;
+    if (playing) prey.push({ id: net.id, x: pose.headPos.x, y: pose.headPos.y, z: pose.headPos.z });
+    for (const [id, remote] of remotes) if (remote.monkey.group.visible) prey.push({ id, x: remote.pose.headPos.x, y: remote.pose.headPos.y, z: remote.pose.headPos.z });
+    const lead = leader() === net.id;
+    rictus.update(dt, prey, lead, sees(pose.headPos, rictus.self));
+    rictusClock += dt;
+    if (lead && net.others.length && (rictusNews || rictusClock > (rictus.self.state === "idle" ? 0.9 : 0.15))) { rictusClock = 0; net.sendEvent("rictus", rictus.brain.pack()); }
+    rictusNews = false;
+  }
+  // Caught: the player is held in front of his face, sees him take a look, then everything goes black. After that, back to the start.
+  let dying = null, fade = 0;
+  function startDying() {
+    if (dying || introActive) return;
+    const look = tmp.set(0, 0, -1).applyQuaternion(pose.headQuat), now = Math.atan2(-look.x, -look.z), want = Math.atan2(pose.headPos.x - rictus.self.x, pose.headPos.z - rictus.self.z);
+    dying = { time: 0, turn: Math.atan2(Math.sin(want - now), Math.cos(want - now)), turned: 0, bitten: false };
+    for (const hand of [0, 1]) buzz(hand, 0.9, 260);
+  }
+  function stepDying(dt) {
+    dying.time += dt;
+    const k = Math.min(1, dying.time / 0.25);
+    yaw += dying.turn * (k - dying.turned); // turn the player towards him
+    dying.turned = k;
+    if (!dying.bitten && dying.time >= KILL.BITE) { dying.bitten = true; for (const hand of [0, 1]) buzz(hand, 1, 350); }
+    if (dying.time < KILL.END) return;
+    dying = null; fade = 1;
+    toStart();
+  }
+  function toStart() {
+    respawn(state, SPAWN);
+    lastHandTouch = [false, false];
+    yaw = SPAWN.yaw;
+    turnArmed = true;
+  }
+  function updateBlack(dt) {
+    if (introActive) return;
+    fade = Math.max(0, fade - dt / 0.7);
+    blackMat.opacity = dying ? Number(dying.time >= KILL.BITE - 0.03) : fade;
+    introGroup.visible = blackMat.opacity > 0;
+    logoPlane.visible = false;
   }
   computer.setColor(options.color);
   applySettings();
@@ -212,7 +269,7 @@ async function createGame(container, options) {
     }
   }
   function startIntro() {
-    introGroup.visible = true;
+    introGroup.visible = logoPlane.visible = true;
     blackMat.opacity = 1;
     logoMat.opacity = 1;
     scene.background = new THREE3.Color(0x000000);
@@ -235,10 +292,7 @@ async function createGame(container, options) {
       if (fadeT >= 1) {
         introActive = false;
         introGroup.visible = false;
-        respawn(state, SPAWN);
-        lastHandTouch = [false, false];
-        yaw = SPAWN.yaw;
-        turnArmed = true;
+        toStart();
         container.dataset.phase = "playing";
         applyAtmosphere(scene);
       }
@@ -282,6 +336,7 @@ async function createGame(container, options) {
     const viewer = space ? frame.getViewerPose(space) : null;
     if (!space || !viewer)
       return;
+    if (dying) stepDying(dt);
     const input = { head: toWorldAxes(viewer.transform.position), hands: [null, null] };
     const grips = [null, null];
     for (const source of frame.session.inputSources) {
@@ -298,7 +353,7 @@ async function createGame(container, options) {
       const mine = curls[index];
       for (let f = 0;f < 3; f++)
         mine[f] += ((targets[f] ?? 0) - mine[f]) * blend;
-      if (index === 1 && !introActive) {
+      if (index === 1 && !introActive && !dying) {
         const stick = pad.axes[2] ?? 0;
         // Turn around the head, so the view does not slide sideways.
         const turnBy = (angle) => {
@@ -327,7 +382,7 @@ async function createGame(container, options) {
     }
     const headAt = { x: state.pos.x + input.head.x, y: state.pos.y + input.head.y, z: state.pos.z + input.head.z };
     if (!introActive) {
-      const pressed = gates.update(dt, state.hands.map((h) => (h.init ? h.pos : null)), headAt);
+      const pressed = gates.update(dt, state.hands.map((h) => (h.init && !dying ? h.pos : null)), headAt);
       playGateSounds(pressed);
       // Tell the room about a gate this player just opened or closed.
       gates.gates.forEach((g, i) => {
@@ -336,7 +391,7 @@ async function createGame(container, options) {
       });
     }
     // Before moving: a window that is about to be hit hard enough breaks first, so the player flies on through.
-    const smashed = introActive ? null : glass.update(dt, state, input);
+    const smashed = introActive ? null : dying ? glass.update(dt) : glass.update(dt, state, input);
     if (smashed) {
       playGlassSound(smashed);
       for (const hand of [0, 1]) buzz(hand, smashed.strong ? 1 : 0.7, smashed.strong ? 180 : 110);
@@ -346,7 +401,16 @@ async function createGame(container, options) {
       if (smashed && g.broken && !wasBroken[i]) net.sendEvent("glass", { n: i, p: [headAt.x, headAt.y, g.z], v: [state.vel.x, state.vel.y, state.vel.z].map((v) => Math.round(v * 100) / 100), s: smashed.strong });
       wasBroken[i] = g.broken;
     });
-    advancePlayer(introActive, state, input, boxesNear(headAt), dt, SPAWN, stepPlayer);
+    if (dying) { // Rictus carries the player; walls and gravity do not matter
+      const at = rictus.held(dying.time);
+      state.pos = { x: at.x - input.head.x, y: at.y - input.head.y, z: at.z - input.head.z };
+      state.vel = { x: 0, y: 0, z: 0 };
+      state.hands.forEach((hand, i) => {
+        const h = input.hands[i];
+        hand.touching = false; hand.init = Boolean(h);
+        if (h) hand.pos = { x: state.pos.x + h.x, y: state.pos.y + h.y, z: state.pos.z + h.z };
+      });
+    } else advancePlayer(introActive, state, input, boxesNear(headAt), dt, SPAWN, stepPlayer);
     // Every surface vibrates and plays its own step sound, except glass, which only vibrates.
     for (let i = 0; i < 2; i++) {
       const hand = state.hands[i];
@@ -389,7 +453,7 @@ async function createGame(container, options) {
     }
   }
   async function enableMic() {
-    const context = voice.unlock(); // also without a microphone: others can still be heard
+    const context = audio = voice.unlock(); // also without a microphone: others and Rictus can still be heard
     if (mic) return true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -474,8 +538,11 @@ async function createGame(container, options) {
     if (inVR && !introActive) sendPose(dt);
     updateRemotes(Math.min(dt, 0.1));
     updateVoices();
-    if (!introActive) computer.update(Math.min(dt, 0.1), inVR || demoOverride ? readFingertips() : [null, null]);
+    if (!introActive) computer.update(Math.min(dt, 0.1), (inVR || demoOverride) && !dying ? readFingertips() : [null, null]);
+    if (inVR || demoOverride) updateRictus(Math.min(dt, 0.1), inVR && !introActive);
+    else rictus.rig.group.visible = false;
     updateIntro();
+    updateBlack(dt);
     // True planar mirror: reflect the actual viewer across the glass, render
     // the actual room and monkey into the mirror texture, then draw the main view.
     if (inVR) {
@@ -512,10 +579,9 @@ async function createGame(container, options) {
   };
   window.addEventListener("resize", onResize);
   const onStart = () => {
-    respawn(state, SPAWN);
-    lastHandTouch = [false, false];
-    yaw = SPAWN.yaw;
-    turnArmed = true;
+    toStart();
+    dying = null; fade = 0;
+    rictus.brain.reset();
     camera.position.set(0, 0, 0);
     camera.quaternion.identity();
     rig.position.set(SPAWN.x, SPAWN.y, SPAWN.z);
@@ -527,6 +593,7 @@ async function createGame(container, options) {
   const onEnd = () => {
     introActive = false;
     introGroup.visible = false;
+    dying = null; fade = 0;
     bootAudio.pause();
     applyAtmosphere(scene);
     container.dataset.phase = "menu";
@@ -537,7 +604,7 @@ async function createGame(container, options) {
   renderer.xr.addEventListener("sessionstart", onStart);
   renderer.xr.addEventListener("sessionend", onEnd);
   if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-    window.__gronk = { net, voice, remotes, pose, sendPose, state, player, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
+    window.__gronk = { rictus, updateRictus, updateBlack, updateRemotes, leader, get dying() { return dying; }, setAudio(context) { audio = context; }, net, voice, remotes, pose, sendPose, state, player, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
       stepVR, renderer, scene, rig, camera,
@@ -557,11 +624,6 @@ async function createGame(container, options) {
     },
     micNeedsPrompt,
     enableMic,
-    setColor(color) {
-      player.setColor(color);
-      computer.setColor(color);
-      net.setColor(color);
-    },
     dispose() {
       window.removeEventListener("resize", onResize);
       renderer.xr.removeEventListener("sessionstart", onStart);

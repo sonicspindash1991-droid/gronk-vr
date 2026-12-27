@@ -125,7 +125,7 @@ const SETTINGS_ROWS = [
   { label: "MIRROR", ...toggle("mirror") },
   { label: "RESET SETTINGS", value: () => "PRESS", change: resetSettings }
 ];
-const AUDIO_ROWS = [{ label: "ALL SOUND", ...percent("master") }, { label: "HAND STEPS", ...percent("steps") }, { label: "DOORS", ...percent("doors", 5) }, { label: "BREAKING GLASS", ...percent("glass") }, { label: "KEY CLICKS", ...percent("keys") }, { label: "START-UP SOUND", ...percent("boot") }];
+const AUDIO_ROWS = [{ label: "ALL SOUND", ...percent("master") }, { label: "HAND STEPS", ...percent("steps") }, { label: "DOORS", ...percent("doors", 5) }, { label: "BREAKING GLASS", ...percent("glass") }, { label: "MONSTER", ...percent("monster") }, { label: "KEY CLICKS", ...percent("keys") }, { label: "START-UP SOUND", ...percent("boot") }];
 const VOICE_ROWS = [{ label: "VOICE CHAT", ...toggle("voice") }, { label: "MY MIC", value: () => (settings.mic ? "ON" : "MUTED"), change: (d) => step("mic", d) }, { label: "VOICES", ...percent("voices") }];
 const CHANNELS = [["R", "#ff6a4a"], ["G", "#4dff5a"], ["B", "#6a6cff"]];
 const ORANGE = "#ffab45", GREEN = "#5dff7a", DIM = "#8d8d8d";

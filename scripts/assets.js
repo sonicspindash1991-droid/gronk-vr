@@ -4,6 +4,7 @@
 export default {
   "Gronk_PlayerModel.fbx": "./Gronk_PlayerModel.fbx",
   "crate.obj": "./crate.obj",
+  "Rictus.fbx": "./Rictus.fbx",
   "Fur_Color.png": "./textures/Fur_Color.png",
   "Skin.png": "./textures/Skin.png",
   "Eyes.png": "./textures/Eyes.png",
@@ -30,5 +31,9 @@ export default {
   "woodstep1.wav": "./woodstep1.wav",
   "woodstep2.wav": "./woodstep2.wav",
   "smash_glass.wav": "./smash_glass.wav",
-  "strong_smash_glass.wav": "./strong_smash_glass.wav"
+  "strong_smash_glass.wav": "./strong_smash_glass.wav",
+  "rictus_sound.wav": "./rictus_sound.wav",
+  "basic_kill_1.wav": "./basic_kill_1.wav",
+  "basic_kill_2.wav": "./basic_kill_2.wav",
+  "basic_kill_3.wav": "./basic_kill_3.wav"
 };
