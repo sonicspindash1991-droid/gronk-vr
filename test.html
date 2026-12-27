@@ -45,6 +45,7 @@
   <b>C</b> force mouse unlock (press again to lock)<br>
   <b>F</b> press the door button (lower room)<br>
   <b>G</b> smash the nearest window (<b>Shift+G</b>: hard)<br>
+  <b>M</b> to the other map (SANDBOX and back)<br>
   <b>Shift</b> faster &nbsp; <b>R</b> back to spawn &nbsp; <b>H</b> hide this
 </div>
 <div id="where" hidden></div>
@@ -65,8 +66,8 @@ import { createComputer } from "./scripts/computer.js";
 import { createGates, createGateSounds } from "./scripts/gates.js";
 import { createGlassSounds } from "./scripts/glass.js";
 import { settings } from "./scripts/settings.js";
-import { SPAWN } from "./scripts/map.js";
-import { createRictus, setEars } from "./scripts/rictus.js";
+import { PLACES, placeOf } from "./scripts/map.js";
+import { createRictus, loadRictus, setEars } from "./scripts/rictus.js";
 import { createDummies } from "./scripts/dummies.js";
 import { loadMonkey } from "./scripts/monkey.js";
 import assets from "./scripts/assets.js";
@@ -82,7 +83,7 @@ document.body.prepend(renderer.domElement);
 const canvas = renderer.domElement, scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, 0.05, 120);
 camera.rotation.order = "YXZ";
 let yaw = 0, pitch = 0;
-function toSpawn() { camera.position.set(SPAWN.x, SPAWN.y + EYES, SPAWN.z); yaw = SPAWN.yaw; pitch = 0; }
+function toSpawn(place = placeOf(camera.position.x)) { const { x, y, z, yaw: turn } = PLACES[place].spawn; camera.position.set(x, y + EYES, z); yaw = turn; pitch = 0; }
 toSpawn();
 
 function resize() {
@@ -131,6 +132,7 @@ for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => { au
 addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.code === "KeyR") toSpawn();
+  else if (event.code === "KeyM" && !event.repeat) toSpawn(placeOf(camera.position.x) === "main" ? "sandbox" : "main");
   else if (event.code === "KeyF" && !event.repeat) pushDoor = true;
   else if (event.code === "KeyG" && !event.repeat) smashWindow = { strong: event.shiftKey };
   else if (event.code === "KeyC" && !event.repeat) { setFree(!free); if (!free) lock(); }
@@ -155,9 +157,9 @@ function fly(dt) {
 }
 
 try {
-  const gates = createGates(), gronk = loadMonkey(assets);
+  const gates = createGates(), gronk = loadMonkey(assets), monster = loadRictus();
   const [{ mirror, gateMeshes, glass, keys, update }, rictus, monkey] = await Promise.all([
-    buildWorld(scene, gronk), createRictus(scene, { gateOpen: (i) => gates.gates[i].open > 0.85, context: () => audio }), gronk
+    buildWorld(scene, gronk, monster), createRictus(scene, { model: monster, gateOpen: (i) => gates.gates[i].open > 0.85, context: () => audio }), gronk
   ]);
   dummies = createDummies(scene, monkey, camera, rictus);
   const spawnButton = document.getElementById("dummy");
@@ -203,7 +205,7 @@ try {
     const { x, y, z } = camera.position;
     where.textContent = `x ${x.toFixed(1)}   y ${y.toFixed(1)}   z ${z.toFixed(1)}   Rictus: ${DOING[rictus.self.state]}`;
   });
-  if (["localhost", "127.0.0.1"].includes(location.hostname)) window.__test = { rictus, dummies, camera, scene, gates, setFree, get audio() { return audio; }, look(y, p) { yaw = y; pitch = p; } };
+  if (["localhost", "127.0.0.1"].includes(location.hostname)) window.__test = { renderer, rictus, dummies, camera, scene, gates, setFree, get audio() { return audio; }, look(y, p) { yaw = y; pitch = p; } };
 } catch (error) {
   console.error(error);
   status.textContent = "The map could not load. Refresh to retry; the browser console (F12) says what went wrong.";
