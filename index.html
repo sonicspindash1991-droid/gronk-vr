@@ -10,7 +10,7 @@
   and textures sit side by side, with the game code in scripts/ and vendor/.
   - Text and buttons: the <body> section just below the styles.
   - Look of the home page: the <style> section. Not used right now: site_render.png (made by tools/render_gronk.html).
-  - Monkey colors: scripts/colors.js
+  - The monkey's first color: DEFAULTS in scripts/settings.js. After that, the last color mixed at the computer is kept.
   - The map: scripts/map.js (rooms, props and lights, in metres; there is a floor plan at the top).
   - Words and pictures on signs and screens: scripts/signs.js
   - Materials and texture sizes: scripts/world.js
@@ -19,6 +19,9 @@
   - The computer (pages, keys): scripts/computer.js; the choices it saves: scripts/settings.js
   - Voice chat: scripts/voice.js
   - Online rooms: scripts/net.js; room size and send rate: scripts/netconfig.js; the rules: scripts/netcode.js
+  - Rictus the monster: scripts/rictus_brain.js (how he hunts; the numbers to tune are at the top), scripts/rictus.js (his
+    animations and sounds), scripts/nav.js (finding his way). His model is Rictus.fbx; his sounds are made by tools/make_monster_sounds.py
+  - Blood splashes and puddles: scripts/blood.js
   - Prop models: models/ (made by tools/make_models.py; the game does not need tools/)
   - Movement feel and body collision: TUNING in scripts/locomotion.js
   - Arms, fingers, thumb and body tilt: the values at the top of scripts/monkey.js
@@ -44,16 +47,12 @@
   .spectate { padding: 8px 20px 10px; font-size: 27px; line-height: 1.2; background: #000; color: #fff; }
   .button:hover:not(:disabled) { background: var(--violet); border-color: var(--violet); color: #fff; }
   .button:active:not(:disabled) { transform: translateY(2px); }
-  .button:focus-visible, .swatch:focus-visible { outline: 3px solid var(--violet); outline-offset: 4px; }
+  .button:focus-visible { outline: 3px solid var(--violet); outline-offset: 4px; }
   .play:disabled { background: #2b2b31; border-color: #2b2b31; color: var(--quiet); cursor: wait; }
   .note { margin: 14px 0 0; max-width: 34em; text-wrap: balance; color: var(--quiet); position: relative; z-index: 1; }
   .note.loud { color: #fff; }
   footer { margin-top: clamp(24px, 4vh, 64px); display: grid; gap: 18px; justify-items: center; max-width: 40em; color: var(--quiet); font-size: 16px; }
   footer p { margin: 0; text-wrap: balance; }
-  #colors { display: flex; align-items: center; gap: 14px; color: #fff; }
-  #swatches { display: flex; gap: 12px; }
-  .swatch { width: 40px; height: 40px; border-radius: 50%; border: 3px solid #000; outline: 2px solid #55555e; cursor: pointer; padding: 0; }
-  .swatch[aria-pressed="true"] { outline: 3px solid #fff; }
   @media (prefers-reduced-motion: reduce) { .button { transition: none; } }
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@400;500&display=swap">
@@ -73,7 +72,6 @@
     </div>
     <p id="note" class="note" role="status" hidden></p>
     <footer>
-      <div id="colors"><span id="colors-label">Your fur</span><div id="swatches" role="group" aria-labelledby="colors-label"></div></div>
       <p>Push off the floor and walls with your hands to move. Swing down fast to jump. The right stick turns you.</p>
       <p>If you allow the microphone, players in your online room can hear you, and your gronk's mouth moves when you talk. The game never records you. You can mute yourself on the computer's Voice page.</p>
       <p>Voice chat connects players directly, so someone in your room could find out your internet (IP) address. Turn voice chat off before joining strangers if you don't want that.</p>
