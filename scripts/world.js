@@ -4,10 +4,12 @@
 import * as THREE from "three";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
-import { BLOCKS, GATES, LEVEL, LIGHTS, MIRROR, PANES, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SIGNS, VIEWS, WALKWAYS } from "./map.js";
+import { BLOCKS, GATES, LEVEL, LIGHTS, MIRROR, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SIGNS, VIEWS, WALKWAYS } from "./map.js";
 import { LightBaker, tone } from "./level.js";
 import { dotTexture, labelTexture, picture } from "./signs.js";
 import { buildKeys, screenTexture } from "./computer.js";
+import { buildGlass } from "./glass.js";
+import { retry } from "./retry.js";
 import assets from "./assets.js";
 
 export const SKY = "#0d0f14"; // the dark beyond the walls
@@ -29,7 +31,7 @@ const TEXTURED = {
   redpaint: ["worn_paint.jpg", 1.5, "#84302a"], bluepaint: ["worn_paint.jpg", 1.8, "#31456d"], greenpaint: ["worn_paint.jpg", 1.8, "#34503b"],
   yellowpaint: ["worn_paint.jpg", 1.5, "#b8963f"], greypaint: ["worn_paint.jpg", 1.5, "#6d7075"], doorpaint: ["worn_paint.jpg", 2, "#9db0bb"], yellow: ["worn_paint.jpg", 1.5, "#d9a520"]
 };
-const PLAIN = { black: "#17181b", gold: "#a8793f", goo: "#3d4426" };
+const PLAIN = { black: "#17181b", gold: "#a8793f" };
 const GLOWING = {
   light: "#ffffff", light_warm: "#fff0d6", lamp: "#ffe6b8", red_light: "#ff3b2e", green_light: "#36d957", amber_light: "#ffab2e",
   glow_blue: "#4aa0ff", glow_green: "#a4ff3a", glow_red: "#ff4d42", glow_orange: "#ffa838"
@@ -38,7 +40,7 @@ const GLOWING = {
 function makeMaterials() {
   const loader = new THREE.TextureLoader(), files = new Map(), materials = new Map(), loading = [];
   const texture = (name, metres) => {
-    if (!files.has(name)) files.set(name, loader.loadAsync(assets[name]));
+    if (!files.has(name)) files.set(name, retry(() => loader.loadAsync(assets[name])));
     const map = new THREE.Texture();
     loading.push(files.get(name).then((source) => { map.source = source.source; map.needsUpdate = true; }));
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
@@ -229,7 +231,7 @@ async function loadModels() {
   const names = [...new Set([...PROPS.map((p) => p.model), "gate", "pipe_flange", "pipe_strap"])];
   const loader = new OBJLoader(), models = new Map();
   await Promise.all(names.map(async (name) => {
-    const root = await loader.loadAsync(name === "crate" ? assets["crate.obj"] : `./models/${name}.obj`);
+    const root = await retry(() => loader.loadAsync(name === "crate" ? assets["crate.obj"] : `./models/${name}.obj`));
     const parts = [];
     root.traverse((node) => {
       if (!node.isMesh) return;
@@ -345,7 +347,7 @@ function buildSigns(scene) {
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 4;
     } else map = picture(name);
-    const material = new THREE.MeshBasicMaterial({ map, transparent: name === "logo", color: name === "fanart" ? "#b9aa90" : name === "logo" || name === "closed" ? "#d8d2c6" : "#ffffff" });
+    const material = new THREE.MeshBasicMaterial({ map, transparent: name === "logo", color: name === "logo" || name === "closed" ? "#d8d2c6" : "#ffffff" });
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
     mesh.name = `sign-${name}`;
     mesh.position.set(...pos);
@@ -407,11 +409,7 @@ export async function buildWorld(scene) {
     batches.add(g, "grating", batches.zone((x[0] + x[1]) / 2, top + 0.2, (z[0] + z[1]) / 2));
   }
   batches.build(scene);
-  for (const { x, y, z } of PANES) {
-    const pane = new THREE.Mesh(new THREE.BoxGeometry(x[1] - x[0], y[1] - y[0], 0.03), materials.get("glass"));
-    pane.position.set((x[0] + x[1]) / 2, (y[0] + y[1]) / 2, z);
-    scene.add(pane);
-  }
+  const glass = buildGlass(scene, materials.get("glass"));
   buildPodiums(scene, materials);
   buildSigns(scene);
   const keys = buildKeys(scene, (g) => batches.lit(g), materials.get("keycap"));
@@ -460,7 +458,7 @@ export async function buildWorld(scene) {
     sky.groundColor.lerp(wantGround.setRGB(...above.map((v, i) => tone(v * 0.45 + below[i] * 0.4))), blend);
     key.color.copy(sky.color);
   }
-  return { mirror: buildMirror(scene, materials), gateMeshes, keys, update };
+  return { mirror: buildMirror(scene, materials), gateMeshes, glass, keys, update };
 }
 
 // ---- Mirror ----

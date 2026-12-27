@@ -7,26 +7,22 @@ export function advancePlayer(booting, state, input, boxes, dt, spawn, step) {
   if (booting) return;
   step(state, input, boxes, dt, spawn);
 }
-// Vibration and the step sound on every surface. `surface` is "metal" for
-// metal blocks, "concrete" for everything else, or "quiet" for blocks marked
-// quiet: true in map.js (which only vibrate).
+// Vibration and the step sound on every surface. `surface` is "metal", "wood" or
+// "concrete", or "quiet" for glass (which only vibrates).
 export function contactFeedback(booting, touching, wasTouching, surface = "concrete") {
   const landed = !booting && touching && !wasTouching;
-  const sound = landed && surface === "metal" ? "metal" : landed && surface !== "quiet" ? "concrete" : null;
-  return { pulse: landed, sound };
+  return { pulse: landed, sound: landed && surface !== "quiet" ? surface : null };
 }
-function touchesBoxes(pos, boxes, reach = 0.09) {
-  return boxes.some((b) => pos.x > b.min.x - reach && pos.x < b.max.x + reach
-    && pos.y > b.min.y - reach && pos.y < b.max.y + reach
-    && pos.z > b.min.z - reach && pos.z < b.max.z + reach);
-}
-// Is this hand resting on one of the quiet blocks?
-export function touchesQuiet(pos, quietBoxes, reach = 0.09) {
-  return touchesBoxes(pos, quietBoxes, reach);
-}
-// Is this hand resting on a metal block (for the metal step sounds)?
-export function touchesMetal(pos, metalBoxes, reach = 0.09) {
-  return touchesBoxes(pos, metalBoxes, reach);
+// What is this hand resting on? The nearest box decides, so a crate on a steel rack still sounds like wood.
+export function surfaceAt(pos, boxes) {
+  let nearest = Infinity, kind;
+  for (const b of boxes) {
+    const { centre: c, half: h } = b, dx = pos.x - c.x, dy = pos.y - c.y, dz = pos.z - c.z;
+    const ly = b.cos === undefined ? dy : dy * b.cos + dz * b.sin, lz = b.cos === undefined ? dz : -dy * b.sin + dz * b.cos;
+    const away = Math.hypot(Math.max(0, Math.abs(dx) - h.x), Math.max(0, Math.abs(ly) - h.y), Math.max(0, Math.abs(lz) - h.z));
+    if (away < nearest) { nearest = away; kind = b.kind; }
+  }
+  return kind ?? "concrete";
 }
 // Finger curl targets [thumb, index, other] from a controller's buttons.
 // The thumb only curls while a face button (A/B or X/Y) is pressed down;

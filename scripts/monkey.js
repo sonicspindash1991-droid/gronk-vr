@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
+import { retry } from "./retry.js";
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD_FIX = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
 const GRIP_FIX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
@@ -71,12 +72,12 @@ export async function loadMonkey(assets) {
     const filename = decodeURIComponent(url).split(/[\\/]/).pop();
     return assets[filename] ?? url;
   });
-  const model = await new FBXLoader(manager).loadAsync(assets["Gronk_PlayerModel.fbx"]);
+  const model = await retry(() => new FBXLoader(manager).loadAsync(assets["Gronk_PlayerModel.fbx"]));
   prepareModel(model);
   // Explicit texture loading makes errors block the start button rather than
   // starting with a peach, untextured model while background requests fail.
   const loader = new THREE.TextureLoader();
-  const maps = await Promise.all(["Fur_Color.png", "Skin.png", "Eyes.png"].map(name => loader.loadAsync(assets[name])));
+  const maps = await Promise.all(["Fur_Color.png", "Skin.png", "Eyes.png"].map(name => retry(() => loader.loadAsync(assets[name]))));
   maps.forEach(map => { map.colorSpace = THREE.SRGBColorSpace; });
   model.traverse(mesh => {
     if (!mesh.isMesh) return;

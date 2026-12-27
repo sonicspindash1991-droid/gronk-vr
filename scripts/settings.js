@@ -11,10 +11,10 @@ export const DEFAULTS = {
   vibration: true,
   mouth: true,          // microphone opens the monkey's mouth
   mirror: true,
-  master: 100, steps: 70, doors: 85, keys: 60, boot: 100   // volumes, %
+  master: 100, steps: 70, doors: 85, glass: 90, keys: 60, boot: 100   // volumes, %
 };
 export const CHOICES = { turning: ["SNAP", "SMOOTH", "OFF"], snapAngle: [15, 30, 45, 60, 90] };
-const RANGES = { turnSpeed: [1, 9], deadzone: [5, 60], master: [0, 100], steps: [0, 100], doors: [0, 100], keys: [0, 100], boot: [0, 100] };
+const RANGES = { turnSpeed: [1, 9], deadzone: [5, 60], master: [0, 100], steps: [0, 100], doors: [0, 100], glass: [0, 100], keys: [0, 100], boot: [0, 100] };
 
 // Ignore anything saved that is not a sensible value.
 function valid(name, value) {

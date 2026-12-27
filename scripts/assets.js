@@ -26,5 +26,9 @@ export default {
   "metalstep2.wav": "./metalstep2.wav",
   "keyclick.wav": "./keyclick.wav",
   "doorbutton.wav": "./doorbutton.wav",
-  "dooropen.wav": "./dooropen.wav"
+  "dooropen.wav": "./dooropen.wav",
+  "woodstep1.wav": "./woodstep1.wav",
+  "woodstep2.wav": "./woodstep2.wav",
+  "smash_glass.wav": "./smash_glass.wav",
+  "strong_smash_glass.wav": "./strong_smash_glass.wav"
 };

@@ -7,7 +7,7 @@
 //   |  fan art  wing |     lobby    |  den |        spawn = computer, in the den on the east side
 //   |  room     stair|    (tall)    | desk*|        lofts over the wing and the den, catwalk between them
 //   +-------|    | | +== window ====+------+
-//           |    | |     lower room        |        3 m lower: two vats, walkways, a ramp up to them
+//           |    | |     lower room        |        3 m lower: a container, walkways, a ramp up to them
 //   hall ---+    +--------- door ----------+
 //    |  \________ service passage __/
 //   storage
@@ -101,14 +101,15 @@ export const SIGNS = [];       // pictures drawn by signs.js: { picture, face, p
 export const PODIUMS = [];
 export const RAMPS = [];
 export const GATES = [];
-const solids = LEVEL.boxes.map((b) => ({ ...b }));   // collision: { centre, size, pitch, metal, quiet }
+export const GLASS = [];       // breakable window panes: see glass.js
+const solids = LEVEL.boxes.map((b) => ({ ...b }));   // collision: { centre, size, pitch, kind }. kind = which footstep it makes: metal, wood, quiet or nothing (concrete)
 const solid = (centre, size, extra) => solids.push({ centre, size, ...extra });
 
 const linear = (hex) => [1, 3, 5].map((i) => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
 const METALS = ["dark", "steel", "black"];
 function block(centre, size, material, collide = true, extra = {}) {
   BLOCKS.push({ centre, size, material, ...extra });
-  if (collide) solid(centre, size, { metal: METALS.includes(material), pitch: extra.pitch });
+  if (collide) solid(centre, size, { kind: METALS.includes(material) ? "metal" : undefined, pitch: extra.pitch });
 }
 
 // Collision boxes of the models, in the model's own space: [cx, cy, cz, sx, sy, sz].
@@ -120,8 +121,6 @@ const drum = [[0, 0.45, 0, 0.6, 0.9, 0.36], [0, 0.45, 0, 0.36, 0.9, 0.6]];
 const SHAPES = {
   computer: [[0, 0.43, 0.13, 0.86, 0.66, 0.2], [0, 0.42, -0.17, 0.66, 0.5, 0.46]], keyboard: [[0, 0.01, 0, 1.5, 0.03, 0.42]],
   desk_lamp: [[0, 0.26, 0, 0.12, 0.52, 0.14]],
-  vat: [[0, 1.0, 0, 2.7, 2.0, 1.12], [0, 1.0, 0, 1.12, 2.0, 2.7], [0, 1.0, 0, 1.92, 2.0, 1.92],
-    ...[-1, 1].flatMap((s) => [[s * 1.33, 2.15, 0, 0.17, 0.3, 1.1], [0, 2.15, s * 1.33, 1.1, 0.3, 0.17], ...[-1, 1].flatMap((t) => [[s * 1.08, 2.15, t * 0.76, 0.26, 0.3, 0.42], [s * 0.76, 2.15, t * 1.08, 0.42, 0.3, 0.26]])])],
   wall_lantern: [[0, -0.1, 0.22, 0.3, 0.42, 0.3]],
   podium: [[0, 0.25, 0, 2.2, 0.5, 1.0], [0, 0.25, 0, 1.0, 0.5, 2.2], [0, 0.25, 0, 1.72, 0.5, 1.72], [0, 0.33, 0, 1.6, 0.66, 0.8], [0, 0.33, 0, 0.8, 0.66, 1.6], [0, 0.33, 0, 1.26, 0.66, 1.26]],
   podium_lamp: [[0, 0.12, 0, 1.5, 0.24, 1.5]],
@@ -131,9 +130,9 @@ const SHAPES = {
   shop_letters: [[0, 0, 0.07, 2.9, 0.6, 0.14]],
   forklift: [[0, 0.5, -0.3, 1.2, 0.96, 1.75], [0, 2.0, -0.3, 1.02, 0.1, 1.0], [0, 1.1, 0.62, 0.8, 2.2, 0.16], [0, 0.07, 1.22, 0.62, 0.06, 1.1],
     [0.48, 1.4, 0.2, 0.08, 1.2, 0.08], [-0.48, 1.4, 0.2, 0.08, 1.2, 0.08], [0.48, 1.4, -0.78, 0.08, 1.2, 0.08], [-0.48, 1.4, -0.78, 0.08, 1.2, 0.08]],
-  container: [[0, 1.225, 0, 2.4, 2.45, 5.0]], gate_button: [], wall_light: [], ceiling_light: [], spotlight: [], door_signal: [], fanart_letters: []
+  container: [[0, 1.225, 0, 2.4, 2.45, 5.0]], gate_button: [], wall_light: [], ceiling_light: [], spotlight: [], door_signal: []
 };
-const SOFT_PROPS = ["keyboard", "computer"]; // these play the normal step sound; other models sound like metal
+const KINDS = { keyboard: undefined, computer: undefined, pallet: "wood" }; // other models sound like metal
 // Place a model. yaw is in degrees: 0 faces south (+z), 90 east, 180 north, -90 west.
 export function prop(model, x, y, z, yaw = 0, options = {}) {
   const scale = options.scale ?? 1;
@@ -141,13 +140,13 @@ export function prop(model, x, y, z, yaw = 0, options = {}) {
   const c = Math.cos(rad(yaw)), s = Math.sin(rad(yaw));
   for (const [cx, cy, cz, sx, sy, sz] of options.shape ?? SHAPES[model]) {
     solid([x + (cx * c + cz * s) * scale, y + cy * scale, z + (cz * c - cx * s) * scale],
-      [(Math.abs(c) * sx + Math.abs(s) * sz) * scale, sy * scale, (Math.abs(s) * sx + Math.abs(c) * sz) * scale], { metal: !SOFT_PROPS.includes(model), shade: true });
+      [(Math.abs(c) * sx + Math.abs(s) * sz) * scale, sy * scale, (Math.abs(s) * sx + Math.abs(c) * sz) * scale], { kind: model in KINDS ? KINDS[model] : "metal", shade: true });
   }
 }
 // A wooden crate. y = the height it stands on.
 export function crate(x, y, z, size = 0.8, yaw = 0) {
   PROPS.push({ model: "crate", pos: [x, y + size / 2, z], yaw: rad(yaw), scale: size });
-  solid([x, y + size / 2, z], [size, size, size], { shade: true });
+  solid([x, y + size / 2, z], [size, size, size], { kind: "wood", shade: true });
 }
 const barrel = (x, y, z, paint = "redpaint", yaw = 0) => prop("barrel", x, y, z, yaw, { paint });
 function fallenBarrel(x, y, z, paint, yaw) {
@@ -170,7 +169,7 @@ function pipe(path, radius, material, options = {}) {
     const centre = a.map((v, k) => (v + b[k]) / 2), size = [0, 0, 0], other = [0, 1, 2].filter((k) => k !== axis);
     for (const [wide, thin] of [other, [...other].reverse()]) { // two crossed boxes: close enough to round
       size[axis] = Math.abs(a[axis] - b[axis]) + (i > 1 || path.length > 2 ? radius : 0); size[wide] = radius * 1.94; size[thin] = radius * 1.1;
-      solid(centre, [...size], { metal: true, shade: true });
+      solid(centre, [...size], { kind: "metal", shade: true });
     }
   }
 }
@@ -236,26 +235,27 @@ barrel(-7.7, 0, 11.9, "bluepaint");
 // Ramp down to the lower room.
 ramp([-11, -9], 8.5, 0, 15.5, FLOOR);
 sign("lower", "-z", -10, 2.35, 12.5, 1.7, 0.42);
-// Windows: clear glass in frames.
+// Windows: clear glass in frames. Every pane between two bars breaks by itself.
+// floors: how high the ground is on the north and south side (for the falling pieces). ledge: the window sill, from z to z.
 export const PANES = [
-  { x: [-5, 4], y: [0.5, 3.5], z: 12.86, frame: "dark", bars: [-0.5] }, { x: [3.75, 8.75], y: [0.5, 3.25], z: -0.3, frame: "dark", bars: [] }
+  { x: [-5, 4], y: [0.5, 3.5], z: 12.86, frame: "dark", bars: [-0.5], floors: [0, FLOOR], ledge: [12.5, 13] }, { x: [3.75, 8.75], y: [0.5, 3.25], z: -0.3, frame: "dark", bars: [], floors: [0, 0], ledge: [-0.5, 0] }
 ];
-for (const { x, y, z, frame, bars } of PANES) {
+for (const { x, y, z, frame, bars, floors, ledge } of PANES) {
   const xc = (x[0] + x[1]) / 2, yc = (y[0] + y[1]) / 2, w = x[1] - x[0], h = y[1] - y[0];
-  solid([xc, yc, z], [w, h, 0.06], { quiet: true });
+  const cuts = [x[0], ...bars, x[1]];
+  for (let i = 1; i < cuts.length; i++) {
+    const a = cuts[i - 1] + (i > 1 ? 0.05 : 0), b = cuts[i] - (i < cuts.length - 1 ? 0.05 : 0);
+    GLASS.push({ x: [a, b], y, z, floors, ledge, box: toBox({ centre: [(a + b) / 2, yc, z], size: [b - a, h, 0.06], kind: "quiet" }) });
+  }
   for (const s of [-1, 1]) {
     block([xc, yc + s * (h / 2 - 0.035), z], [w, 0.07, 0.12], frame, false);
     block([xc + s * (w / 2 - 0.035), yc, z], [0.07, h, 0.12], frame, false);
   }
-  for (const at of bars) block([at, yc, z], [0.12, h, 0.14], frame, false);
+  for (const at of bars) block([at, yc, z], [0.12, h, 0.14], frame);
 }
 
 // ================= Fan art room =================
 for (const x of [-20.4, -14.6]) for (const z of [2.3, 5.7]) panel(x, 3.5, z, 3.9);
-sign("fanart", "+x", -24, 1.52, 4, 6.0, 2.2, { frame: 0.16, depth: 0.1, material: "dark" });
-block([-23.95, 2.96, 4], [0.1, 0.42, 2.5], "dark", false);
-prop("fanart_letters", -23.9, 2.97, 4, 90);
-sign("yourart", "+x", -23.88, 0.36, 4, 1.5, 0.22, { frame: 0.03, depth: 0.05, solid: false });
 prop("door", -22.7, 0, 0, 0, { paint: "doorpaint" });
 pipe([[-24, 2.95, 0.42], [-12.9, 2.95, 0.42], [-12.9, 3.5, 0.42]], 0.22, "greenpaint", { wall: [0, 0, -1], reach: 0.42, spacing: 2.7 });
 stockedRack(-15.9, 0, 0.72, 0, 1, true);
@@ -342,14 +342,16 @@ crate(-0.6, FLOOR, 26.6, 1.0, -4); barrel(-0.45, FLOOR, 25.4, "redpaint"); barre
 
 // ================= Lower room =================
 for (const [x, z, power] of [[-7.6, 15.6, 6], [-1, 15.6, 7], [6.4, 15.6, 6], [-4.4, 20.2, 6], [6.4, 20.2, 6]]) panel(x, 5, z, power, true);
-for (const [x, paint, turn] of [[-5.3, "greypaint", -10], [-2.1, "rust", 15]]) prop("vat", x, FLOOR, 15.1, turn, { paint });
+// A shipping container under the window, with crates to climb onto it.
+prop("container", -3.6, FLOOR, 14.75, -90, { paint: "redpaint" });
+crate(-0.55, FLOOR, 14.3, 1.0, 6); crate(-0.5, FLOOR, 15.45, 0.8, -8); crate(-0.6, FLOOR + 1, 14.25, 0.75, -12);
 pipe([[-11.1, 3.4, 13], [-11.1, 3.4, 23]], 0.26, "rust", { wall: [-1, 0, 0], reach: 0.4, spacing: 3.2 });
 // Grating walkways: the catwalk in the lobby, one along the south wall, one across to the window. The ramp leads up to them.
 ramp([8, 10], 21, 0, 14.5, FLOOR);
 export const WALKWAYS = [{ x: [-7, 5], z: [10.3, 11.5], top: LOFT }, { x: [-9, 8], z: [21, 23], top: 0 }, { x: [1.75, 3.25], z: [13, 21], top: 0 }];
 for (const { x, z, top } of WALKWAYS) {
   const xc = (x[0] + x[1]) / 2, zc = (z[0] + z[1]) / 2, w = x[1] - x[0], d = z[1] - z[0], wide = w > d;
-  solid([xc, top - 0.06, zc], [w, 0.12, d], { metal: true, grating: true });
+  solid([xc, top - 0.06, zc], [w, 0.12, d], { kind: "metal", grating: true });
   for (const at of [z[0] + 0.05, z[1] - 0.05]) block([xc, top - 0.1, at], [w, 0.2, 0.1], "black", false);
   for (const at of [x[0] + 0.05, x[1] - 0.05]) block([at, top - 0.1, zc], [0.1, 0.2, d - 0.2], "black", false);
   const n = Math.floor((wide ? w : d) / 1.5);
@@ -377,24 +379,21 @@ block([-2, -0.54, 23.4], [1.3, 0.08, 0.3], "black", false); block([-2, -0.585, 2
 for (const [y, shift] of [[-0.425, 0], [-0.285, 0.21]]) stripes([-2, y, 22.985], [3.1, 0.14, 0.03], shift);
 
 // ================= Collision boxes =================
-function toBox({ centre: [x, y, z], size: [sx, sy, sz], pitch = 0 }) {
+function toBox({ centre: [x, y, z], size: [sx, sy, sz], pitch = 0, kind }) {
   const c = Math.cos(pitch), s = Math.sin(pitch), hx = sx / 2, hy = sy / 2, hz = sz / 2;
   const ey = Math.abs(hy * c) + Math.abs(hz * s), ez = Math.abs(hy * s) + Math.abs(hz * c);
   return {
-    centre: { x, y, z }, half: { x: hx, y: hy, z: hz },
+    kind, centre: { x, y, z }, half: { x: hx, y: hy, z: hz },
     min: { x: x - hx, y: y - ey, z: z - ez }, max: { x: x + hx, y: y + ey, z: z + ez },
     ...(pitch ? { cos: c, sin: s } : {})
   };
 }
-// Gate boxes move, so the same object is shared by the gate and the lists below.
-for (const g of GATES) { g.box.min = {}; g.box.max = {}; placeGate(g, 0); }
+// Gate and window boxes move, so the same object is shared by the gate or window and the list below.
+for (const g of GATES) { g.box.min = {}; g.box.max = {}; g.box.kind = "metal"; placeGate(g, 0); }
 export function placeGate(g, open) {
   const b = g.box;
   b.centre.y = g.y + g.height / 2 + open * g.height;
   for (const k of ["x", "y", "z"]) { b.min[k] = b.centre[k] - b.half[k]; b.max[k] = b.centre[k] + b.half[k]; }
 }
-const gateBoxes = GATES.map((g) => g.box);
 export const SHADERS = solids.filter((b) => b.shade || b.grating);  // props that cast baked shadows
-export const MAP_BOXES = [...solids.map(toBox), ...gateBoxes];
-export const QUIET_BOXES = solids.filter((b) => b.quiet).map(toBox);
-export const METAL_BOXES = [...solids.filter((b) => b.metal && !b.quiet).map(toBox), ...gateBoxes];
+export const MAP_BOXES = [...solids.map(toBox), ...GATES.map((g) => g.box), ...GLASS.map((g) => g.box)];

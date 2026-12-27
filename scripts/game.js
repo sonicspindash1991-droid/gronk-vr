@@ -1,10 +1,11 @@
 import * as THREE3 from "three";
 import { createPlayer, respawn, resetHands, stepPlayer } from "./locomotion.js";
-import { MAP_BOXES, QUIET_BOXES, METAL_BOXES, SPAWN } from "./map.js";
+import { MAP_BOXES, SPAWN } from "./map.js";
 import { Monkey, loadMonkey } from "./monkey.js";
 import { applyAtmosphere, buildWorld } from "./world.js";
 import { createGates, createGateSounds } from "./gates.js";
-import { bootProgress, advancePlayer, contactFeedback, fingerTargets, mouthOpen, touchesQuiet, touchesMetal } from "./rules.js";
+import { createGlassSounds } from "./glass.js";
+import { bootProgress, advancePlayer, contactFeedback, fingerTargets, mouthOpen, surfaceAt } from "./rules.js";
 import { createComputer } from "./computer.js";
 import { settings, volume } from "./settings.js";
 import assets from "./assets.js";
@@ -30,9 +31,10 @@ async function createGame(container, options) {
   renderer.xr.setReferenceSpaceType("local-floor");
   container.appendChild(renderer.domElement);
   const scene = new THREE3.Scene;
-  const { mirror, gateMeshes, keys, update: updateWorld } = await buildWorld(scene);
+  const { mirror, gateMeshes, glass, keys, update: updateWorld } = await buildWorld(scene);
   const gates = createGates();
   const playGateSounds = createGateSounds();
+  const playGlassSound = createGlassSounds();
   gates.gates.forEach((g, i) => { g.mesh = gateMeshes[i]; });
   const camera = new THREE3.PerspectiveCamera(65, container.clientWidth / Math.max(1, container.clientHeight), 0.08, 100);
   const rig = new THREE3.Group;
@@ -77,9 +79,12 @@ async function createGame(container, options) {
   let introStart = 0;
   const bootAudio = new Audio(assets["bootup.wav"]);
   bootAudio.preload = "auto";
-  const stepSounds = [new Audio(assets["concretestep1.wav"]), new Audio(assets["concretestep2.wav"])];
-  const metalStepSounds = [new Audio(assets["metalstep1.wav"]), new Audio(assets["metalstep2.wav"])];
-  [...stepSounds, ...metalStepSounds].forEach(a => { a.preload = "auto"; });
+  // Two footsteps for each kind of surface: concretestep1.wav, concretestep2.wav, metalstep1.wav...
+  const stepSounds = Object.fromEntries(["concrete", "metal", "wood"].map((kind) => [kind, [1, 2].map((n) => {
+    const sound = new Audio(assets[`${kind}step${n}.wav`]);
+    sound.preload = "auto";
+    return sound;
+  })]));
   const keySound = new Audio(assets["keyclick.wav"]);
   keySound.preload = "auto";
   let lastHandTouch = [false, false];
@@ -163,7 +168,7 @@ async function createGame(container, options) {
   function boxesNear(p) {
     if (nearAt && Math.hypot(p.x - nearAt.x, p.y - nearAt.y, p.z - nearAt.z) < 1) return nearBoxes;
     nearAt = { ...p };
-    const moving = new Set(gates.gates.map((g) => g.gate.box));
+    const moving = new Set([...gates.gates.map((g) => g.gate.box), ...glass.boxes]);
     nearBoxes = MAP_BOXES.filter((b) => moving.has(b) || (p.x > b.min.x - NEAR && p.x < b.max.x + NEAR
       && p.y > b.min.y - NEAR && p.y < b.max.y + NEAR && p.z > b.min.z - NEAR && p.z < b.max.z + NEAR));
     return nearBoxes;
@@ -218,16 +223,19 @@ async function createGame(container, options) {
     }
     const headAt = { x: state.pos.x + input.head.x, y: state.pos.y + input.head.y, z: state.pos.z + input.head.z };
     if (!introActive) playGateSounds(gates.update(dt, state.hands.map((h) => (h.init ? h.pos : null)), headAt));
+    // Before moving: a window that is about to be hit hard enough breaks first, so the player flies on through.
+    const smashed = introActive ? null : glass.update(dt, state, input);
+    if (smashed) {
+      playGlassSound(smashed);
+      for (const hand of [0, 1]) buzz(hand, smashed.strong ? 1 : 0.7, smashed.strong ? 180 : 110);
+    }
     advancePlayer(introActive, state, input, boxesNear(headAt), dt, SPAWN, stepPlayer);
-    // Every surface vibrates; metal blocks play the metal step sounds and
-    // everything else plays the concrete ones, except blocks marked quiet in map.js.
+    // Every surface vibrates and plays its own step sound, except glass, which only vibrates.
     for (let i = 0; i < 2; i++) {
       const hand = state.hands[i];
-      const surface = touchesQuiet(hand.pos, QUIET_BOXES) ? "quiet"
-        : touchesMetal(hand.pos, METAL_BOXES) ? "metal" : "concrete";
-      const feedback = contactFeedback(introActive, hand.touching, lastHandTouch[i], surface);
-      if (feedback.sound === "metal") playStep(metalStepSounds);
-      else if (feedback.sound === "concrete") playStep(stepSounds);
+      const landing = hand.touching && !lastHandTouch[i];
+      const feedback = contactFeedback(introActive, hand.touching, lastHandTouch[i], landing ? surfaceAt(hand.pos, nearBoxes) : undefined);
+      if (feedback.sound) playStep(stepSounds[feedback.sound]);
       if (feedback.pulse) buzz(i, 0.5, 25);
       lastHandTouch[i] = introActive ? false : hand.touching;
     }
@@ -335,6 +343,8 @@ async function createGame(container, options) {
     const dt = last ? (time - last) / 1000 : 1 / 72;
     last = time;
     const inVR = renderer.xr.isPresenting && frame !== undefined;
+    // The home page covers the game completely, so after one warm-up picture there is nothing to draw until VR starts.
+    if (!inVR && ready && !demoOverride) return;
     if (inVR)
       stepVR(frame, dt);
     else
@@ -405,7 +415,7 @@ async function createGame(container, options) {
   renderer.xr.addEventListener("sessionstart", onStart);
   renderer.xr.addEventListener("sessionend", onEnd);
   if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-    window.__gronk = { state, player, mirror, gates, boxesNear, computer, settings, startIntro, updateIntro,
+    window.__gronk = { state, player, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
       stepVR, renderer, scene, rig, camera,
