@@ -8,7 +8,7 @@ const FADE = 1.5;        // seconds it takes to vanish after that
 const SIZE = 0.55;       // radius of the puddle, in metres
 const SPREAD = 1.6;      // seconds until it is full size
 const DROPS = 70;        // flying drops; each one leaves a small spot where it lands
-const MOST = 8;          // puddles at once; one more, and the oldest goes
+const MOST = 12;         // puddles at once; one more, and the oldest goes
 const CORNERS = 48;
 
 // nav: see nav.js. It knows how high the floor is, so puddles lie flat on ramps too.
@@ -31,11 +31,11 @@ export function createBlood(scene, nav) {
     return Math.max(0, k);
   }
   // A flat, uneven blob: thick in the middle, with a rounded wet edge that catches the light.
-  function puddle(x, y, z, boxes) {
+  function puddle(x, y, z, boxes, size) {
     const waves = [2, 3, 5, 7].map((n) => [n, Math.random() * 6.28, (0.22 / Math.sqrt(n)) * (0.5 + Math.random())]);
     const rings = [0, 0.45, 0.8, 0.94, 1], position = [], normal = [], index = [];
     for (let i = 0; i < CORNERS; i++) {
-      const a = (i / CORNERS) * Math.PI * 2, r = SIZE * (1 + waves.reduce((sum, [n, shift, size]) => sum + Math.sin(a * n + shift) * size, 0));
+      const a = (i / CORNERS) * Math.PI * 2, r = size * (1 + waves.reduce((sum, [n, shift, size]) => sum + Math.sin(a * n + shift) * size, 0));
       const dx = Math.cos(a) * r, dz = Math.sin(a) * r, k = room(x, y, z, dx, dz, boxes);
       rings.forEach((ring, j) => {
         const px = dx * k * ring, pz = dz * k * ring, h = nav.floor(x + px, y, z + pz, 0.35) ?? y, lean = j === 4 ? 1.1 : j === 3 ? 0.45 : 0;
@@ -79,21 +79,21 @@ export function createBlood(scene, nav) {
       marks.push({ mark, age: 0 });
       if (marks.length > MOST) { const old = marks.shift(); scene.remove(old.mark); old.mark.geometry.dispose(); old.mark.material.dispose(); }
     },
-    // at: { x, y, z }, where the blood comes out. ground: height of the floor below it.
-    splash(at, ground = nav.floor(at.x, at.y - 0.5, at.z, 3)) {
+    // at: { x, y, z }, where the blood comes out. ground: height of the floor below it. amount: 1 = a kill, less = a wound.
+    splash(at, ground = nav.floor(at.x, at.y - 0.5, at.z, 3), amount = 1) {
       if (ground === null) return;
       if (list.length >= MOST) remove(list[0]);
       const boxes = MAP_BOXES.filter((b) => at.x > b.min.x - 3 && at.x < b.max.x + 3 && at.z > b.min.z - 3 && at.z < b.max.z + 3 && at.y > b.min.y - 2 && at.y < b.max.y + 2);
-      const group = new THREE.Group(), pool = new THREE.Mesh(puddle(at.x, ground, at.z, boxes), wet());
+      const group = new THREE.Group(), pool = new THREE.Mesh(puddle(at.x, ground, at.z, boxes, SIZE * Math.sqrt(amount)), wet());
       Object.assign(pool.material, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false });
       pool.position.set(at.x, ground, at.z);
       pool.scale.set(0.001, 1, 0.001);
-      const drops = new THREE.InstancedMesh(drop, wet(), DROPS);
+      const drops = new THREE.InstancedMesh(drop, wet(), Math.ceil(DROPS * amount));
       drops.frustumCulled = false; // its pieces are somewhere else than the mesh itself
       group.name = "blood";
       group.add(pool, drops);
       scene.add(group);
-      const pieces = Array.from({ length: DROPS }, () => {
+      const pieces = Array.from({ length: drops.count }, () => {
         const a = Math.random() * 6.28, speed = 0.3 + Math.random() ** 1.6 * 2.4, vy = 0.2 + Math.random() * 2.2, size = 0.007 + Math.random() ** 3 * 0.02;
         const time = (y) => (vy + Math.sqrt(vy * vy + 2 * TUNING.GRAVITY * Math.max(0.02, at.y - y))) / TUNING.GRAVITY; // seconds until it is down at height y
         const far = speed * time(ground), k = room(at.x, ground, at.z, Math.cos(a) * far, Math.sin(a) * far, boxes);

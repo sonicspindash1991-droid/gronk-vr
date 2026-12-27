@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { retry } from "./retry.js";
+import { createDamage } from "./damage.js";
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD_FIX = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
 const GRIP_FIX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
@@ -91,7 +92,9 @@ export async function loadMonkey(assets) {
 
 export class Monkey {
   // size: how big one unit of the model file becomes, in metres. Rictus fits too: his model has the same bones and parts (rictus.js).
-  constructor(template, color, size = 1.3) {
+  // wounds: can it get visible damage (damage.js)? That needs a bigger shader, so only gronks that can be punched have it.
+  constructor(template, color, size = 1.3, { wounds = false } = {}) {
+    this.damage = wounds ? createDamage() : null;
     this.size = size;
     this.group = new THREE.Group();
     this.model = clone(template); // independent skeleton and morph targets per monkey
@@ -144,6 +147,11 @@ vec4 extendArm(vec4 p, float index) {
       };
       material.customProgramCacheKey = () => `gronk-arm-extension-${count}`;
       }
+    }
+    if (this.damage) for (const mesh of this.meshes) for (const material of [mesh.material].flat()) {
+      const before = material.onBeforeCompile, key = mesh.name.startsWith("Arm_") ? material.customProgramCacheKey() : "gronk";
+      material.onBeforeCompile = shader => { before.call(material, shader); this.damage.shader(shader, mesh); };
+      material.customProgramCacheKey = () => `${key}-wounds`;
     }
     this.setColor(color);
     this.group.updateMatrixWorld(true);

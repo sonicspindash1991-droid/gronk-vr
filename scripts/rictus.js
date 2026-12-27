@@ -223,7 +223,7 @@ class Rig {
 }
 
 // ================= Sounds =================
-const SOUNDS = ["rictus_sound.wav", "basic_kill_1.wav", "basic_kill_2.wav", "basic_kill_3.wav", "rictus_step.wav"];
+const SOUNDS = ["rictus_sound.wav", "basic_kill_1.wav", "basic_kill_2.wav", "basic_kill_3.wav", "rictus_step.wav", "punch.wav"];
 // His footstep is one sound, played higher for his left hand and lower for his right.
 const STEP = { PITCH: [1.07, 0.9], WALK: 0.36, RUN: 0.52 }; // WALK, RUN: how loud (while running two steps overlap: much more would crackle)
 // context(): the page's AudioContext, or null while the browser does not allow sound yet.

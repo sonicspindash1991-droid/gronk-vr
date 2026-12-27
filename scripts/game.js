@@ -19,6 +19,7 @@ import { createButtons } from "./buttons.js";
 import { createPvp, eyesInHand } from "./pvp.js";
 import { labelTexture } from "./signs.js";
 import { KILL } from "./rictus_brain.js";
+import { surface, woundPlace } from "./damage.js";
 import { createDesktop } from "./desktop.js";
 var SMOOTH_TURN = Math.PI / 6; // radians per second for each step of TURN SPEED
 var CURL_SPEED = 18;
@@ -61,7 +62,7 @@ async function createGame(container, options) {
   scene.add(rig);
   // Where the player is ("main" or "sandbox"), and what they are ("gronk" or "rictus"; Rictus only in SANDBOX).
   let place = "main", form = "gronk";
-  const makeBody = (what, color) => (what === "rictus" ? new Monkey(rictusModel, FUR, RICTUS_SIZE) : new Monkey(template, color)); // Rictus keeps his own colour
+  const makeBody = (what, color) => (what === "rictus" ? new Monkey(rictusModel, FUR, RICTUS_SIZE) : new Monkey(template, color, undefined, { wounds: true })); // Rictus keeps his own colour
   const bodies = { gronk: makeBody("gronk", options.color), rictus: makeBody("rictus") };
   let player = bodies.gronk;
   scene.add(player.group);
@@ -77,7 +78,7 @@ async function createGame(container, options) {
     onLeave() { net.leave(); },
     voice: () => voice.status()
   });
-  const desktop = createDesktop({ canvas: renderer.domElement, computer, gates, buttons, offer: (aim) => pvp.offer(aim), onMenu: () => leavePC() }); // playing without a headset
+  const desktop = createDesktop({ canvas: renderer.domElement, computer, gates, buttons, offer: (aim) => pvp.offer(aim), canStrike: (aim) => pvp.canStrike(aim), onMenu: () => leavePC() }); // playing without a headset
   // ---- Online rooms (net.js): the other players' monkeys ----
   const remotes = new Map(); // id -> { monkey, smoother, pose, form, seen() }
   const remotePose = () => ({ headPos: new THREE3.Vector3, headQuat: new THREE3.Quaternion, hands: [null, null], spare: [emptyHand(), emptyHand()] });
@@ -98,10 +99,11 @@ async function createGame(container, options) {
       for (const { id, color, form: what } of list) {
         let remote = remotes.get(id);
         if (!remote) {
-          remote = { monkey: makeBody(what, color), smoother: createSmoother(), pose: remotePose(), color, form: what, seen() { return this.monkey.group.visible; } };
+          remote = { monkey: makeBody(what, color), smoother: createSmoother(), pose: remotePose(), color, form: what, seen() { return this.monkey.group.visible; }, surface(point, dir) { return surface(this.monkey, point, dir); } };
           remote.monkey.group.visible = false; // until their first movement arrives
           scene.add(remote.monkey.group);
           remotes.set(id, remote);
+          setTimeout(() => pvp.introduce(), 1500); // once they know who is here
         } else {
           if (remote.form !== what) { // became somebody else
             dropBody(remote.monkey);
@@ -120,7 +122,7 @@ async function createGame(container, options) {
     },
     onEvent(name, data, from) {
       if (name === "voice") { void voice.receive(from, data); return; }
-      if (["grab", "held", "throw", "loose", "splat"].includes(name)) {
+      if (["grab", "held", "throw", "loose", "splat", "punch", "hurt", "wounds"].includes(name)) {
         pvp.receive(name, data, from);
         if (name === "splat" && remotes.has(from) && pvp.good(data?.p, 500) && pvp.good(data?.n, 2)) {
           remotes.get(from).gone = 1.7; // out of sight until they are back at the start
@@ -254,14 +256,54 @@ async function createGame(container, options) {
     rictus.blood.wall(p, n);
   }
   const pvp = createPvp({
-    me: { get state() { return state; }, get pose() { return pose; }, id: net.id, form: () => form, alive: () => !dying && !introActive && !trip && place === "sandbox", send: (name, data) => net.sendEvent(name, data) },
+    me: { get state() { return state; }, get pose() { return pose; }, id: net.id, form: () => form, alive: () => !dying && !introActive && !trip && place === "sandbox", send: (name, data) => net.sendEvent(name, data), clear: (a, b) => !rictus.nav.hit(a, b, MAP_BOXES) },
     others: remotes, vector: () => new THREE3.Vector3,
     onDeath(p, n, kind) {
       dying = { time: 0, splat: true };
       for (const hand of [0, 1]) buzz(hand, 1, 400);
       splat(p, n, kind);
-    }
+    },
+    onPunch({ id, hand, at, strong }) { // I hit somebody: heard at once, before their game has answered
+      thump(at);
+      buzz(hand, 1, strong ? 160 : 90);
+    },
+    onHurt(id, wounds, news) {
+      const mine = id === "", monkey = mine ? bodies.gronk : remotes.get(id)?.monkey;
+      if (!monkey?.damage) return;
+      monkey.damage.set(wounds);
+      if (!news || place !== "sandbox") return;
+      const at = woundPlace(monkey, wounds[news.newest]), ground = rictus.nav.floor(at.x, 0, at.z, 6) ?? 0, dead = news.kind >= 0;
+      if (news.by !== net.id) thump(at);
+      rictus.blood.splash(at, ground, dead ? 1 : news.strong ? 0.3 : 0.16);
+      if (dead) {
+        void rictus.sounds.play(`basic_kill_${news.kind + 1}.wav`, at);
+        if (mine) dying = { time: 0, splat: true }; else remotes.get(id).gone = 1.7;
+      }
+      if (mine) { for (const hand of [0, 1]) buzz(hand, 1, dead ? 400 : 220); if (!dead) fade = Math.max(fade, 0.6); } // a blink of darkness, which also makes falling over easier on the stomach
+    },
+    onStand() { resetHands(state); state.history = []; state.wasTouching = false; }
   });
+  // The sound of a fist, every time a little different in pitch. The file is very loud by itself.
+  function thump(at) { void rictus.sounds.play("punch.wav", at, { loud: 0.5, pitch: 0.94 + Math.random() * 0.12 }); }
+  // Knocked over: the body lies on its back with the arms thrown out, whatever the player does. tip: see pvp.js.
+  const VIEW = 0.85;                                   // how far the player's own view tips back, in radians. Less than lying flat (1.57), so Rictus stays in sight
+  const tilt = new THREE3.Quaternion, flat = new THREE3.Quaternion, side = new THREE3.Vector3, limp = new THREE3.Vector3, limpTurn = new THREE3.Quaternion, axes = [new THREE3.Vector3, new THREE3.Vector3, new THREE3.Vector3], frame3 = new THREE3.Matrix4;
+  const tiltBy = (tip, angle) => tilt.setFromAxisAngle(side.set(Math.cos(tip.yaw), 0, -Math.sin(tip.yaw)), angle * tip.k);
+  function layDown(tip) {
+    flat.setFromAxisAngle(UP2, tip.yaw).premultiply(tilt.setFromAxisAngle(side.set(Math.cos(tip.yaw), 0, -Math.sin(tip.yaw)), Math.PI / 2));
+    pose.headQuat.slerp(flat, tip.k);
+    const [x, y, z] = axes;
+    pose.hands.forEach((hand, i) => {
+      if (!hand) return;
+      const s = i ? 1 : -1, air = tip.landed ? 0 : 1 - tip.k * 0.6;
+      limp.set(s * (0.45 - 0.1 * air), -0.06 - i * 0.14 + 0.1 * air, 0.19 - 0.5 * air).applyQuaternion(pose.headQuat).add(pose.headPos);
+      z.set(-s * 0.85, i ? 0.5 : -0.5, 0).normalize(); x.set(0, 0, s); y.crossVectors(z, x); // fingers away from the body, palm up
+      limpTurn.setFromRotationMatrix(frame3.makeBasis(x, y, z)).premultiply(pose.headQuat);
+      const k = Math.min(1, tip.k * 1.6);
+      hand.pos.lerp(limp, k); hand.quat.slerp(limpTurn, k);
+      hand.curls = hand.curls.map((c) => c + (0.35 - c) * k);
+    });
+  }
   function stepDying(dt) {
     dying.time += dt;
     if (dying.splat) { if (dying.time >= SPLAT.END) { dying = null; fade = 1; toStart(); } return; }
@@ -495,7 +537,7 @@ async function createGame(container, options) {
       const mine = curls[index];
       for (let f = 0;f < 3; f++)
         mine[f] += ((targets[f] ?? 0) - mine[f]) * blend;
-      if (index === 1 && !introActive && !dying) {
+      if (index === 1 && !introActive && !dying && !pvp.tip) {
         const stick = pad.axes[2] ?? 0;
         // Turn around the head, so the view does not slide sideways.
         const turnBy = (angle) => {
@@ -522,7 +564,7 @@ async function createGame(container, options) {
       const grip = grips[i];
       input.hands[i] = grip ? toWorldAxes(grip.transform.position) : null;
     }
-    stepWorld(dt, input, state.hands.map((h) => (h.init && !dying ? h.pos : null)), (boxes, free) => {
+    stepWorld(dt, input, state.hands.map((h) => (h.init && !dying && !pvp.tip ? h.pos : null)), (boxes, free) => {
       if (free) advancePlayer(introActive, state, input, boxes, dt, home(), stepPlayer);
       else carryHands(input);
     });
@@ -547,20 +589,30 @@ async function createGame(container, options) {
       target.curls = curls[i];
       pose.hands[i] = target;
     }
+    const tip = pvp.tip;
+    if (tip) { // the whole room tips over around the eyes
+      rig.quaternion.copy(yawQuat).premultiply(tiltBy(tip, VIEW));
+      rig.position.copy(viewer.transform.position).multiplyScalar(state.size).applyQuaternion(rig.quaternion).negate().add(pose.headPos);
+      layDown(tip);
+    }
   }
   // The same for a player on a PC: desktop.js stands in for the headset and the controllers.
   function stepPC(dt) {
     if (dying) { stepDying(dt); desktop.caught(dt); }
+    if (pvp.tip) desktop.stunned(dt);
     yaw = desktop.look(yaw);
     const input = { head: { x: 0, y: WALK.EYES * state.size, z: 0 }, hands: [null, null] };
-    stepWorld(dt, input, introActive || dying ? [null, null] : desktop.press(state, yaw, dt), (boxes, free) => {
+    stepWorld(dt, input, introActive || dying || pvp.tip ? [null, null] : desktop.press(state, yaw, dt), (boxes, free) => {
       if (introActive) return;
       if (free) yaw = desktop.move(state, boxes, dt, yaw);
       desktop.head(state, yaw, dt, pose.headPos, pose.headQuat);
       desktop.hands(state, yaw, dt, pose.headPos, boxes, handPoses, Boolean(pvp.holding));
+      if (pvp.tip) for (const hand of state.hands) hand.touching = false;
     });
     // A click takes hold of the gronk you look at, the next one throws it.
     const aim = desktop.aim(yaw).clone();
+    const fist = !introActive && !dying && desktop.takePunch(form === "rictus" && place === "sandbox", Boolean(pvp.holding));
+    if (fist) pvp.strike(aim, state.vel.x * aim.x + state.vel.y * aim.y + state.vel.z * aim.z, fist.hand);
     if (desktop.takeClick()) { const can = pvp.offer(aim); if (can) pulls[1] = can === "grab"; }
     if (introActive || dying) {
       desktop.head(state, yaw, 0, pose.headPos, pose.headQuat);
@@ -575,7 +627,9 @@ async function createGame(container, options) {
       pvp.update(dt, pulls, aim);
       if (!pvp.holding) pulls[1] = false;
     }
-    desktop.view(camera, pose.headPos, yaw, dt);
+    const tip = introActive || dying ? null : pvp.tip;
+    if (tip) layDown(tip);
+    desktop.view(camera, pose.headPos, yaw, dt, tip && tiltBy(tip, VIEW));
   }
   // Hands of somebody who does not move by themselves: they just go along.
   function carryHands(input) {

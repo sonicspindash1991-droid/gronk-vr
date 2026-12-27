@@ -12,6 +12,7 @@ const NOD = 0.55;                // the body hangs from the head, so the gronk n
 const AT_COMPUTER = { NEAR: 1.75, FOV: 44, TIME: 0.4, BACK: 0.76, UP: 0.13 }; // BACK, UP: where the view sits in front of the screen
 const RUN = { STRIDE: 2.1, DOWN: 0.42, FRONT: 0.62, LIFT: 0.26 }; // metres per full cycle, share of it a hand is on the floor, how far ahead it lands, how high it swings
 const LOOK_UP = [0.3, 0.62];     // looking up this far (radians) starts to turn a wall bounce upward; from the second number it goes straight up
+const JAB = { OUT: 0.1, STAY: 0.05, BACK: 0.22, FAR: 1.05 }; // a punch: seconds out, held there and back, and how far in front of the eyes the fist goes
 const PALM = 0.065;              // height of a resting hand above the floor
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -24,14 +25,15 @@ const FLAT = [-1, 1].map((s) => turned(BACK, s * 1.45));                        
 const POINT = [-1, 1].map((s) => turned(BACK, s * 0.5));                                      // pushing a button
 const HELLO = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, 1), V(-1, 0, 0), V(0, -1, 0))); // right palm forward, fingers up
 
-// buttons: see buttons.js. offer(aim): what a click would do to somebody in front of you, "grab", "throw" or null (pvp.js).
-export function createDesktop({ canvas, computer, gates, buttons, offer, onMenu }) {
+// canStrike(aim): would a punch hit somebody? buttons: see buttons.js. offer(aim): what a click would do to somebody in front of you, "grab", "throw" or null (pvp.js).
+export function createDesktop({ canvas, computer, gates, buttons, offer, canStrike, onMenu }) {
   const $ = (id) => document.getElementById(id);
   const hud = $("hud"), prompt = $("prompt"), typing = $("typing"), pause = $("pause"), controls = $("controls");
   let mode = "off";              // off, play or computer
   let paused = false;            // the mouse is not held by the page, so the keys do nothing
   let playing = false;           // false during the start-up logo
   let pitch = 0, moveX = 0, moveY = 0, space = false, use = false, click = false, wave = 0;
+  let swing = false, jab = null, last = 0; // swing: a punch was asked for. jab: { hand, time, hit }, the one going on now
   const held = new Set();
   const walk = createWalk();
   // Looks: how far each kind of hand movement is blended in, 0 to 1.
@@ -44,7 +46,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, onMenu 
   // ---- Holding the mouse ----
   function setPaused(on) {
     paused = on && mode === "play";
-    held.clear(); space = use = click = false;
+    held.clear(); space = use = click = swing = false;
     show(pause, paused);
   }
   let loose = false;             // this browser never lets a page hold the mouse: drag to look instead
@@ -72,7 +74,8 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, onMenu 
     moveY += clamp(event.movementY, -400, 400);
   });
 
-  addEventListener("mousedown", (event) => { if (event.button === 0 && mode === "play" && playing && locked()) click = true; });
+  addEventListener("mousedown", (event) => { if (mode === "play" && playing && locked()) { if (event.button === 0) click = true; else if (event.button === 2) swing = true; } });
+  addEventListener("contextmenu", (event) => { if (mode !== "off") event.preventDefault(); }); // the right button punches
 
   // ---- Keys ----
   const KEYPAD = { ArrowUp: "UP", ArrowDown: "DOWN", ArrowLeft: "LEFT", ArrowRight: "RIGHT", Enter: "ENTER", Backspace: "BACK", F1: "OPTION1", F2: "OPTION2", F3: "OPTION3" };
@@ -96,6 +99,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, onMenu 
     else if (event.code === "Space") { if (!event.repeat) space = true; }
     else if (event.code === "KeyE") { if (!event.repeat) use = true; }
     else if (event.code === "KeyF") { if (!event.repeat) click = true; } // the same as a click
+    else if (event.code === "KeyQ") { if (!event.repeat) swing = true; } // the same as a right click
     else if (event.code === "Digit1" || event.code === "Numpad1") { if (!event.repeat && !wave) wave = WAVE; }
     else return;
     event.preventDefault();
@@ -157,6 +161,21 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, onMenu 
     aim: (yaw) => forward(yaw),
     // Has the player clicked since the last time this was asked?
     takeClick() { const was = click; click = false; return was; },
+    // Throws a punch when it was asked for. Returns { hand } once, at the moment the fist arrives. full: the right hand is holding somebody.
+    takePunch(allowed, full) {
+      if (swing && allowed && !jab) { last = full ? 0 : 1 - last; jab = { hand: last, time: 0, hit: false }; }
+      swing = false;
+      if (!jab || jab.hit || jab.time < JAB.OUT) return null;
+      jab.hit = true;
+      return { hand: jab.hand };
+    },
+    // On the floor after a punch: you can only look around.
+    stunned(dt) {
+      if (mode === "computer") leaveComputer();
+      space = use = click = swing = false; push = jab = null; wave = 0;
+      show(prompt, false);
+      pitch *= Math.exp(-dt * 5);
+    },
     start() {
       mode = "play"; pitch = 0; playing = false;
       show(hud, true); show(prompt, false); show(typing, false); show(controls, false);
@@ -177,12 +196,12 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, onMenu 
       if (!playing && mode !== "off") show(controls, true);
       playing = true; pitch = 0; moveX = moveY = 0;
       Object.assign(walk, createWalk());
-      run = air = bounce = carry = wave = bob = dip = dipSpeed = near = 0; push = null;
+      run = air = bounce = carry = wave = bob = dip = dipSpeed = near = 0; push = jab = null; swing = false;
     },
     // Caught: hands off the computer, eyes level.
     caught(dt) {
       if (mode === "computer") leaveComputer();
-      held.clear(); space = use = click = false; push = null; wave = 0;
+      held.clear(); space = use = click = swing = false; push = jab = null; wave = 0;
       show(prompt, false); show(controls, false);
       pitch *= Math.exp(-dt * 10);
       moveX = moveY = 0; near = 0; bob = dip = 0;
@@ -201,7 +220,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, onMenu 
     press(state, yaw, dt) {
       const free = mode === "play" && playing && !paused && !push, grab = free ? offer(forward(yaw)) : null, found = free && !grab ? target(state, yaw) : null;
       show(prompt, Boolean(found || grab));
-      const words = ` ${grab === "grab" ? "to Grab" : grab === "throw" ? "to Throw" : found === "computer" ? "to Interact" : found?.words}`, key = grab ? "Click" : "E";
+      const words = ` ${grab === "grab" ? `to Grab${canStrike(forward(yaw)) ? ", right-click to Punch" : ""}` : grab === "throw" ? "to Throw" : found === "computer" ? "to Interact" : found?.words}`, key = grab ? "Click" : "E";
       if ((found || grab) && (prompt.lastChild.textContent !== words || prompt.firstChild.textContent !== key)) { prompt.lastChild.textContent = words; prompt.firstChild.textContent = key; }
       if (use && found === "computer") useComputer();
       else if (use && found) push = { spot: found.spot, time: 0, done: false };
@@ -257,6 +276,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, onMenu 
       facing.setFromAxisAngle(UP, yaw);
       wave = Math.max(0, wave - dt); bounce = Math.max(0, bounce - dt);
       if (strike && (strike.time += dt) > 0.6) strike = null;
+      if (jab && (jab.time += dt) > JAB.OUT + JAB.STAY + JAB.BACK) jab = null;
       const speed = Math.hypot(state.vel.x, state.vel.z), n = walk.normal;
       const way = other.set(speed > 0.1 ? state.vel.x / speed : 0, 0, speed > 0.1 ? state.vel.z / speed : 0);
       const waving = wave ? smooth(clamp(Math.min((WAVE - wave) / 0.2, wave / 0.28), 0, 1)) : 0;
@@ -288,6 +308,13 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, onMenu 
           spot.lerp(tmp, carry); hand.quat.slerp(turn.setFromEuler(euler.set(clamp(pitch, -0.5, 0.7), yaw, 0)), carry);
           touching = false; curl += (0.55 - curl) * carry;
         }
+        if (jab?.hand === i) { // a closed fist, straight to where you look
+          const k = smooth(clamp(Math.min(jab.time / JAB.OUT, (JAB.OUT + JAB.STAY + JAB.BACK - jab.time) / JAB.BACK), 0, 1));
+          euler.set(pitch, yaw, 0);
+          tmp.set(s * 0.07, -0.1, -JAB.FAR).multiplyScalar(Z).applyEuler(euler).add(headPos);
+          spot.lerp(tmp, k); hand.quat.slerp(turn.setFromEuler(euler).multiply(FLAT[i]), k);
+          touching = false; curl += (1 - curl) * Math.min(1, k * 2);
+        }
         if (push && i === 1) {
           const k = smooth(clamp(Math.min(push.time / 0.13, (0.42 - push.time) / 0.2), 0, 1));
           tmp.set(0, -0.02, 0.17).applyQuaternion(facing).add(push.spot); // the fingertips are this far ahead of the hand
@@ -316,10 +343,12 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, onMenu 
       });
     },
     // Puts the camera at the eyes, or in front of the computer screen.
-    view(camera, eyes, yaw, dt) {
+    // tilt: how far a fall has turned the view over, or null.
+    view(camera, eyes, yaw, dt, tilt = null) {
       near = clamp(near + (mode === "computer" ? dt : -dt) / AT_COMPUTER.TIME, 0, 1);
       camera.position.copy(eyes);
       camera.quaternion.setFromEuler(euler.set(pitch, yaw, 0));
+      if (tilt) camera.quaternion.premultiply(tilt);
       let fov = settings.fov;
       if (near > 0) {
         const k = smooth(near);
