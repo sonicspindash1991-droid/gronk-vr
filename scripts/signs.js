@@ -79,9 +79,15 @@ export function picture(name) {
   if (!cache.has(name)) cache.set(name, PICTURES[name]());
   return cache.get(name);
 }
-// Glowing podium label.
-export function labelTexture(words) {
-  return pixels(128, 56, null, (ctx, text, w, h) => text(words, w / 2, h / 2 + 2, 54, "#fff", "center", "Impact, 'Arial Black', 'Roboto Condensed', sans-serif"));
+// Glowing podium label, as wide as the words need. outline: a dark edge, so it stands out against something of the same colour.
+const HEAVY = "Impact, 'Arial Black', 'Roboto Condensed', sans-serif";
+export function labelTexture(words, outline = 0) {
+  const ruler = document.createElement("canvas").getContext("2d");
+  ruler.font = `bold 54px ${HEAVY}`;
+  return pixels(Math.max(128, Math.ceil(ruler.measureText(words).width) + 8) + outline * 2, 56 + outline * 2, null, (ctx, text, w, h) => {
+    for (let i = 0; outline && i < 16; i++) text(words, w / 2 + Math.cos(i * Math.PI / 8) * outline, h / 2 + 2 + Math.sin(i * Math.PI / 8) * outline, 54, "#101408", "center", HEAVY);
+    text(words, w / 2, h / 2 + 2, 54, "#fff", "center", HEAVY);
+  });
 }
 // Podium hologram: rows of dots that shrink towards the top.
 export function dotTexture() {

@@ -220,7 +220,10 @@ class Rig {
 }
 
 // ================= Sounds =================
-const SOUNDS = ["rictus_sound.wav", "basic_kill_1.wav", "basic_kill_2.wav", "basic_kill_3.wav"];
+const SOUNDS = ["rictus_sound.wav", "basic_kill_1.wav", "basic_kill_2.wav", "basic_kill_3.wav", "basic_impact.wav"];
+// A kill plays two sounds at once: a kill sound, and basic_impact.wav quietly with it. SKIP: the silence at its start, so both hit together.
+// KILL_LOUD * 0.95 + IMPACT.LOUD * 0.6 should stay near 1, or it crackles.
+const KILL_LOUD = 0.84, IMPACT = { LOUD: 0.33, SKIP: 0.045 };
 // context(): the page's AudioContext, or null while the browser does not allow sound yet.
 function createSounds(context) {
   const files = new Map(SOUNDS.map((name) => [name, retry(async () => {
@@ -236,16 +239,16 @@ function createSounds(context) {
   let warm = null;
   return {
     warm() { const ctx = context(); if (ctx && warm !== ctx) { warm = ctx; for (const name of SOUNDS) void decode(name, ctx).catch(() => {}); } },
-    async play(name, at) {
+    async play(name, at, { LOUD = 1, SKIP = 0 } = {}) {
       const ctx = context(), loud = volume("monster");
       if (!ctx || !loud) return;
       const buffer = await decode(name, ctx).catch(() => null);
       if (!buffer) return;
       const source = ctx.createBufferSource(), gain = ctx.createGain(), panner = new PannerNode(ctx, { panningModel: "HRTF", distanceModel: "inverse", refDistance: 3, rolloffFactor: 1, maxDistance: 80, positionX: at.x, positionY: at.y, positionZ: at.z });
-      source.buffer = buffer; gain.gain.value = loud;
+      source.buffer = buffer; gain.gain.value = loud * LOUD;
       source.connect(gain).connect(panner).connect(ctx.destination);
       source.onended = () => panner.disconnect();
-      source.start();
+      source.start(0, SKIP);
     }
   };
 }
@@ -316,7 +319,8 @@ export async function createRictus(scene, { gateOpen, context, onCatch = () => {
       }
       if (self.state === "kill" && !bitten && self.time >= KILL.BITE) {
         bitten = true;
-        void sounds.play(`basic_kill_${self.variant + 1}.wav`, mouthAt());
+        void sounds.play(`basic_kill_${self.variant + 1}.wav`, mouthAt(), { LOUD: KILL_LOUD });
+        void sounds.play("basic_impact.wav", mouthAt(), IMPACT);
         blood.splash(toWorld(new THREE.Vector3(0, 0.75, 0.5)), nav.floor(self.x + sin(self.yaw) * 0.5, self.y, self.z + cos(self.yaw) * 0.5) ?? self.y);
       }
       blood.update(dt);

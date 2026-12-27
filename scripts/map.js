@@ -2,7 +2,7 @@
 //
 //                       [ SHOP - closed ]
 //                    +---------------------+
-//                    |   game-mode hall    |        four WIP podiums
+//                    |   game-mode hall    |        SANDBOX, three WIP podiums
 //   +----------------+--- opening - window-+
 //   |  fan art  wing |     lobby    |  den |        spawn = computer, in the den on the east side
 //   |  room     stair|    (tall)    | desk*|        lofts over the wing and the den, catwalk between them
@@ -268,17 +268,23 @@ sign("rate", "-z", -13.62, 1.5, 8, 1.9, 1.45);
 wallLantern("-z", -19.15, 1.75, 8); wallLantern("-z", -15.08, 1.75, 8);
 
 // ================= Game-mode hall =================
-// All four podiums say WIP and hold a crate instead of a character.
-function podium(x, z, yaw, color, light) {
+// A podium for each game mode. Without a mode it says WIP and holds a crate.
+// mode: { name, statue: the colour of the gronk on top, size: how many times bigger than a player, float: how high its hands hang above the podium }. It also gets a PLAY button.
+function podium(x, z, yaw, color, light, mode = null) {
   prop("podium", x, 0, z, yaw, { paint: `glow_${color}` });
   prop("podium_lamp", x, 3.4, z, yaw, { paint: `glow_${color}` });
-  crate(x, 0.66, z, 0.92, yaw + 24);
-  PODIUMS.push({ x, y: 0.66, z, yaw: rad(yaw), color, text: "WIP" });
+  if (!mode) crate(x, 0.66, z, 0.92, yaw + 24);
+  else { // the body and the head of the statue
+    const low = 0.66 + mode.float, s = mode.size;
+    solid([x, low + 0.36 * s, z], [0.36 * s, 0.44 * s, 0.36 * s]);
+    solid([x, low + 0.74 * s, z], [0.32 * s, 0.31 * s, 0.32 * s]);
+  }
+  PODIUMS.push({ x, y: 0.66, z, yaw: rad(yaw), color, text: mode?.name ?? "WIP", mode });
   glow(x, 3.1, z, light, 2.4, 6);
   glow(x + Math.sin(rad(yaw)) * 0.9, 0.95, z + Math.cos(rad(yaw)) * 0.9, light, 0.35, 3);
 }
 podium(8.25, -7.0, -90, "blue", "#5da2ff");
-podium(8.25, -2.75, -90, "green", "#9dff3c");
+podium(8.25, -2.75, -90, "green", "#9dff3c", { name: "SANDBOX", statue: "#a4ff3a", size: 2.3, float: 0.2 });
 podium(-3.9, -3.3, 90, "red", "#ff5a4a");
 podium(-3.9, -7.3, 90, "orange", "#ffa63c");
 // The shop: rolled down, boarded up, fenced off.

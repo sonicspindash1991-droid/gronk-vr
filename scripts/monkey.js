@@ -11,7 +11,7 @@ const HEAD_MESHES = ["Head", "Nose", "Eye_L", "Eye_R", "Ear_L", "Ear_R"];
 // 1 = the body hangs rigidly under the head (tilts with it), 0 = body always upright.
 export const BODY_FOLLOW = 1;
 // Arms resize to reach the hand and keep this gentle bend (1 = perfectly straight).
-const ARM_STRAIGHTNESS = 0.94;
+export const ARM_STRAIGHTNESS = 0.94;
 // Arms never shrink below this share of their modelled length; closer than that, the elbow bends more.
 const ARM_MIN_SCALE = 0.5;
 // How much of the wrist's twist the forearm takes up (keeps the wrist from pinching).

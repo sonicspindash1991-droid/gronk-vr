@@ -39,7 +39,7 @@ async function createGame(container, options) {
   const scene = new THREE3.Scene;
   const gates = createGates();
   let audio = null, rictusNews = false; // audio: the page's sound output, once Play has been pressed
-  const [{ mirror, gateMeshes, glass, keys, sees, update: updateWorld }, rictus] = await Promise.all([buildWorld(scene), createRictus(scene, {
+  const [{ mirror, gateMeshes, glass, keys, sees, update: updateWorld }, rictus] = await Promise.all([buildWorld(scene, template), createRictus(scene, {
     gateOpen: (i) => gates.gates[i].open > 0.85, context: () => audio,
     onCatch(id) { if (id === net.id) startDying(); }, onState() { rictusNews = true; }
   })]);

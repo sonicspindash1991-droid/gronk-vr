@@ -9,6 +9,7 @@ import { LightBaker, tone } from "./level.js";
 import { dotTexture, labelTexture, picture } from "./signs.js";
 import { buildKeys, screenTexture } from "./computer.js";
 import { buildGlass } from "./glass.js";
+import { buildStatue } from "./statue.js";
 import { retry } from "./retry.js";
 import assets from "./assets.js";
 
@@ -355,29 +356,50 @@ function buildSigns(scene) {
     scene.add(mesh);
   }
 }
-function buildPodiums(scene, materials) {
+// The red PLAY button on the black panel of a podium. Only for show: nothing happens yet when it is pressed.
+function playButton() {
+  const w = 0.236, h = 0.118, r = 0.022, x = w / 2, y = h / 2, shape = new THREE.Shape();
+  shape.moveTo(r - x, -y); shape.lineTo(x - r, -y); shape.quadraticCurveTo(x, -y, x, r - y); shape.lineTo(x, y - r); shape.quadraticCurveTo(x, y, x - r, y);
+  shape.lineTo(r - x, y); shape.quadraticCurveTo(-x, y, -x, y - r); shape.lineTo(-x, r - y); shape.quadraticCurveTo(-x, -y, r - x, -y);
+  const body = new THREE.ExtrudeGeometry(shape, { depth: 0.022, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelOffset: -0.006, bevelSegments: 2, curveSegments: 5 });
+  const button = new THREE.Mesh(body, [new THREE.MeshBasicMaterial({ color: "#e0231b", fog: false }), new THREE.MeshBasicMaterial({ color: "#8a120e", fog: false })]);
+  const map = labelTexture("PLAY"), high = 0.09;
+  const words = new THREE.Mesh(new THREE.PlaneGeometry((high * map.image.width) / map.image.height, high), new THREE.MeshBasicMaterial({ map, alphaTest: 0.5, fog: false }));
+  words.position.z = 0.0295;
+  button.add(words);
+  button.name = "play-button";
+  button.position.set(0, -0.35, 1.137); // on the panel in podium.obj
+  return button;
+}
+function buildPodiums(scene, materials, monkey, lit) {
   const dots = dotTexture();
   dots.repeat.set(52, 1);
-  for (const { x, y, z, yaw, color, text } of PODIUMS) {
+  for (const { x, y, z, yaw, color, text, mode } of PODIUMS) {
     const tint = materials.get(`glow_${color}`).color, group = new THREE.Group();
     group.position.set(x, y, z);
     group.rotation.y = yaw;
     const cone = new THREE.CylinderGeometry(0.71, 0.79, 0.44, 32, 1, true);
     cone.translate(0, 0.28, 0);
     const hologram = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({ map: dots, color: tint, alphaTest: 0.5, side: THREE.DoubleSide, fog: false }));
-    const arc = 1.0, band = new THREE.CylinderGeometry(0.83, 0.83, 0.37, 16, 1, true, -arc / 2, arc);
+    const words = labelTexture(text, mode ? 4 : 0), high = (0.37 * words.image.height) / 56, arc = (words.image.width / words.image.height) * high / 0.83, band = new THREE.CylinderGeometry(0.83, 0.83, high, 16, 1, true, -arc / 2, arc);
     band.translate(0, 0.62, 0);
-    const label = new THREE.Mesh(band, new THREE.MeshBasicMaterial({ map: labelTexture(text), color: tint, alphaTest: 0.5, fog: false }));
+    const label = new THREE.Mesh(band, new THREE.MeshBasicMaterial({ map: words, color: tint, alphaTest: 0.5, fog: false }));
     label.name = `podium-label-${text}`;
     group.add(hologram, label);
+    if (mode) {
+      group.add(playButton());
+      const place = new THREE.Matrix4().compose(new THREE.Vector3(x, y + mode.float, z), new THREE.Quaternion().setFromAxisAngle(UP, yaw + Math.PI), new THREE.Vector3().setScalar(mode.size));
+      scene.add(...buildStatue(monkey, mode.statue, place, lit));
+    }
     scene.add(group);
   }
 }
 
-export async function buildWorld(scene) {
+// monkey: the gronk model from loadMonkey(), or the promise of it. The statues are made from it.
+export async function buildWorld(scene, monkey) {
   applyAtmosphere(scene);
   const { materials, ready } = makeMaterials();
-  const [models] = await Promise.all([loadModels(), ready]);
+  const [models, gronk] = await Promise.all([loadModels(), monkey, ready]);
 
   const baker = new LightBaker(ROOMS, LIGHTS);
   for (const { x, zHigh, yHigh, zLow, yLow } of RAMPS)
@@ -410,7 +432,7 @@ export async function buildWorld(scene) {
   }
   batches.build(scene);
   const glass = buildGlass(scene, materials.get("glass"));
-  buildPodiums(scene, materials);
+  buildPodiums(scene, materials, gronk, (g) => batches.lit(g));
   buildSigns(scene);
   const keys = buildKeys(scene, (g) => batches.lit(g), materials.get("keycap"));
 

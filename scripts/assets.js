@@ -35,5 +35,6 @@ export default {
   "rictus_sound.wav": "./rictus_sound.wav",
   "basic_kill_1.wav": "./basic_kill_1.wav",
   "basic_kill_2.wav": "./basic_kill_2.wav",
-  "basic_kill_3.wav": "./basic_kill_3.wav"
+  "basic_kill_3.wav": "./basic_kill_3.wav",
+  "basic_impact.wav": "./basic_impact.wav"
 };
