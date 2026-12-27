@@ -155,9 +155,9 @@ function fly(dt) {
 }
 
 try {
-  const gates = createGates();
+  const gates = createGates(), gronk = loadMonkey(assets);
   const [{ mirror, gateMeshes, glass, keys, update }, rictus, monkey] = await Promise.all([
-    buildWorld(scene), createRictus(scene, { gateOpen: (i) => gates.gates[i].open > 0.85, context: () => audio }), loadMonkey(assets)
+    buildWorld(scene, gronk), createRictus(scene, { gateOpen: (i) => gates.gates[i].open > 0.85, context: () => audio }), gronk
   ]);
   dummies = createDummies(scene, monkey, camera, rictus);
   const spawnButton = document.getElementById("dummy");
