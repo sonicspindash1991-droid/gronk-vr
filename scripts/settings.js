@@ -3,7 +3,7 @@ const KEY = "gronk-settings";
 
 export const DEFAULTS = {
   color: null,          // "#rrggbb", or null for a random starting colour
-  code: "",             // last room code typed (online rooms do not exist yet)
+  code: "",             // last room code typed
   turning: "SNAP",      // SNAP, SMOOTH or OFF
   snapAngle: 30,        // degrees per flick
   turnSpeed: 5,         // 1-9, smooth turning only
@@ -11,10 +11,12 @@ export const DEFAULTS = {
   vibration: true,
   mouth: true,          // microphone opens the monkey's mouth
   mirror: true,
-  master: 100, steps: 70, doors: 85, glass: 90, keys: 60, boot: 100   // volumes, %
+  voice: true,          // voice chat in online rooms (talking and hearing)
+  mic: true,            // false = others cannot hear you
+  master: 100, steps: 70, doors: 85, glass: 90, keys: 60, boot: 100, voices: 100   // volumes, %
 };
 export const CHOICES = { turning: ["SNAP", "SMOOTH", "OFF"], snapAngle: [15, 30, 45, 60, 90] };
-const RANGES = { turnSpeed: [1, 9], deadzone: [5, 60], master: [0, 100], steps: [0, 100], doors: [0, 100], glass: [0, 100], keys: [0, 100], boot: [0, 100] };
+const RANGES = { turnSpeed: [1, 9], deadzone: [5, 60], master: [0, 100], steps: [0, 100], doors: [0, 100], glass: [0, 100], keys: [0, 100], boot: [0, 100], voices: [0, 100] };
 
 // Ignore anything saved that is not a sensible value.
 function valid(name, value) {
@@ -47,9 +49,10 @@ export function step(name, direction, size = 1) {
   } else if (typeof DEFAULTS[name] === "boolean") change(name, !settings[name]);
   else change(name, Math.min(RANGES[name][1], Math.max(RANGES[name][0], settings[name] + direction * size)));
 }
-// Back to normal, but keep the colour and the code.
+// Back to normal, but keep the colour, the code and the voice choices (nobody should be unmuted by surprise).
+const KEPT = ["color", "code", "voice", "mic"];
 export function resetSettings() {
-  for (const name of Object.keys(DEFAULTS)) if (name !== "color" && name !== "code") change(name, DEFAULTS[name]);
+  for (const name of Object.keys(DEFAULTS)) if (!KEPT.includes(name)) change(name, DEFAULTS[name]);
 }
 // A sound's volume, 0-1.
 export const volume = (name) => (settings.master / 100) * (settings[name] / 100);

@@ -59,7 +59,7 @@ play.onclick = async () => {
   const supported = await vrReady;
   try {
     if (!supported) throw new Error("no-webxr");
-    // The microphone only opens the monkey's mouth. If the browser has to ask
+    // The microphone is for voice chat and the monkey's mouth. If the browser has to ask
     // first, entering VR may need a second press once you have answered.
     const asked = await game.micNeedsPrompt();
     await game.enableMic();

@@ -112,7 +112,7 @@ export function buildKeys(scene, lit, capMaterial) {
 }
 
 // ================= What the computer does =================
-const PAGES = ["CODE", "COLOR", "SETTINGS", "PARTY", "AUDIO"];
+const PAGES = ["CODE", "COLOR", "SETTINGS", "PARTY", "VOICE", "AUDIO"];
 const yes = (v) => (v ? "ON" : "OFF");
 const percent = (name, size = 10) => ({ value: () => `${settings[name]}%`, change: (d) => step(name, d, size) });
 const toggle = (name) => ({ value: () => yes(settings[name]), change: (d) => step(name, d) });
@@ -126,12 +126,15 @@ const SETTINGS_ROWS = [
   { label: "RESET SETTINGS", value: () => "PRESS", change: resetSettings }
 ];
 const AUDIO_ROWS = [{ label: "ALL SOUND", ...percent("master") }, { label: "HAND STEPS", ...percent("steps") }, { label: "DOORS", ...percent("doors", 5) }, { label: "BREAKING GLASS", ...percent("glass") }, { label: "KEY CLICKS", ...percent("keys") }, { label: "START-UP SOUND", ...percent("boot") }];
+const VOICE_ROWS = [{ label: "VOICE CHAT", ...toggle("voice") }, { label: "MY MIC", value: () => (settings.mic ? "ON" : "MUTED"), change: (d) => step("mic", d) }, { label: "VOICES", ...percent("voices") }];
 const CHANNELS = [["R", "#ff6a4a"], ["G", "#4dff5a"], ["B", "#6a6cff"]];
 const ORANGE = "#ffab45", GREEN = "#5dff7a", DIM = "#8d8d8d";
 
-// events: onColor(hex), onChange(), onPress(hand)
+// events: onColor(hex), onChange(), onPress(hand), onJoin(code), onPublic(), onLeave(), voice() -> { mic, connected }
 export function createComputer(setKey, events = {}) {
   let page = 0, row = 0, message = "", cursor = true, clock = 0, color = "#ffffff";
+  let net = { room: null, state: "SOLO", players: 1 }; // from net.js; stays SOLO where there is no online play (test.html)
+  const NET_WORDS = { JOINING: "JOINING...", ONLINE: "YOU ARE IN!", FULL: "THAT ROOM IS FULL", ERROR: "CAN'T CONNECT. TRY AGAIN" };
   const depth = KEYS.map(() => 0), held = [null, null], ready = [false, false], local = new THREE.Vector3();
   const digits = () => [1, 3, 5].map((i) => Math.round((parseInt(color.slice(i, i + 2), 16) / 255) * 9));
 
@@ -146,12 +149,12 @@ export function createComputer(setKey, events = {}) {
   }
   const draw = {
     CODE() {
-      write(ctx, "CURRENT ROOM:", 192, 58, ORANGE, 1, "center"); write(ctx, "SOLO", 192, 68, "#fff", 2, "center");
+      write(ctx, "CURRENT ROOM:", 192, 58, ORANGE, 1, "center"); write(ctx, net.room ?? "SOLO", 192, 68, "#fff", 2, "center");
       write(ctx, "CUSTOM ROOM:", 192, 90, ORANGE, 1, "center");
       write(ctx, settings.code, 192, 101, "#fff", 2, "center");
       if (cursor && settings.code.length < 10) { ctx.fillStyle = "#b5b5b5"; ctx.fillRect(Math.round(192 + (settings.code ? wide(settings.code, 2) / 2 + 3 : -4)), 101, 8, 14); }
-      write(ctx, message || "ONLINE ROOMS: WIP", 192, 124, message ? GREEN : DIM, 1, "center");
-      return ["ENTER: SAVE CODE   <: BACKSPACE", "OPTION 1: CLEAR"];
+      write(ctx, message || NET_WORDS[net.state] || "TYPE A CODE YOUR FRIENDS KNOW", 192, 124, message || NET_WORDS[net.state] ? GREEN : DIM, 1, "center");
+      return ["ENTER: JOIN   <: BACKSPACE", "OPTION 1: CLEAR  2: PUBLIC  3: LEAVE"];
     },
     COLOR() {
       digits().forEach((value, i) => {
@@ -167,6 +170,13 @@ export function createComputer(setKey, events = {}) {
       write(ctx, "WIP", 192, 66, ORANGE, 3, "center"); write(ctx, "PARTIES NEED ONLINE PLAY.", 192, 98, "#fff", 1, "center"); write(ctx, "COMING LATER!", 192, 110, "#fff", 1, "center");
       return [`${UP}${DOWN}: CHANGE PAGE`];
     },
+    VOICE() {
+      const hints = rowsPage(VOICE_ROWS), voice = events.voice?.(), others = net.state === "ONLINE" ? net.players - 1 : 0;
+      const words = !settings.voice ? "VOICE CHAT IS OFF" : !voice || net.state !== "ONLINE" ? "JOIN A ROOM TO TALK" : !others ? "NOBODY ELSE IS HERE YET" : `CONNECTED TO ${voice.connected} OF ${others}`;
+      write(ctx, words, 192, 104, GREEN, 1, "center");
+      write(ctx, voice && !voice.mic ? "NO MICROPHONE: YOU CAN ONLY LISTEN" : "VOICES GET QUIETER FAR AWAY", 192, 118, DIM, 1, "center");
+      return hints;
+    },
     AUDIO: () => rowsPage(AUDIO_ROWS)
   };
   function refresh() {
@@ -176,9 +186,10 @@ export function createComputer(setKey, events = {}) {
     ctx.fillStyle = "#777"; ctx.fillRect(80, 38, 2, 98);
     write(ctx, PAGES[page], 192, 38, "#fff", 2, "center");
     const hints = draw[PAGES[page]]();
-    write(ctx, "LOBBY: SOLO   ROOM: OFFLINE", 153, 143, GREEN, 1, "center");
+    const online = net.state === "ONLINE";
+    write(ctx, `LOBBY: ${!online ? "SOLO" : /^PUBLIC\d+$/.test(net.room) ? "PUBLIC" : "PRIVATE"}   ROOM: ${online ? "ONLINE" : "OFFLINE"}`, 153, 143, GREEN, 1, "center");
     hints.forEach((line, i) => write(ctx, line, 153, 156 + i * 10, ORANGE, 1, "center"));
-    write(ctx, "PLAYERS IN ROOM: 1", 153, 178, GREEN, 1, "center"); write(ctx, VERSION, 153, 189, "#fff", 1, "center");
+    write(ctx, `PLAYERS IN ROOM: ${online ? net.players : 1}`, 153, 178, GREEN, 1, "center"); write(ctx, VERSION, 153, 189, "#fff", 1, "center");
     screenTexture.needsUpdate = true;
   }
   function setChannel(value) {
@@ -189,7 +200,7 @@ export function createComputer(setKey, events = {}) {
     events.onColor?.(color);
   }
   function press(id) {
-    const name = PAGES[page], rows = name === "SETTINGS" ? SETTINGS_ROWS : name === "AUDIO" ? AUDIO_ROWS : null;
+    const name = PAGES[page], rows = { SETTINGS: SETTINGS_ROWS, VOICE: VOICE_ROWS, AUDIO: AUDIO_ROWS }[name];
     const side = id === "LEFT" ? -1 : id === "RIGHT" ? 1 : 0;
     message = "";
     if (id === "UP" || id === "DOWN") { page = (page + (id === "UP" ? PAGES.length - 1 : 1)) % PAGES.length; row = 0; }
@@ -204,7 +215,13 @@ export function createComputer(setKey, events = {}) {
     } else if (name === "CODE") {
       if (id === "BACK") change("code", settings.code.slice(0, -1));
       else if (id === "OPTION1") change("code", "");
-      else if (id === "ENTER") message = settings.code ? "SAVED! ONLINE ROOMS ARE WIP" : "TYPE A CODE FIRST";
+      else if (id === "OPTION2") events.onPublic?.();
+      else if (id === "OPTION3") events.onLeave?.();
+      else if (id === "ENTER") {
+        if (!settings.code) message = "TYPE A CODE FIRST";
+        else if (events.onJoin) events.onJoin(settings.code);
+        else message = "NO ONLINE PLAY HERE";
+      }
       else if (id.length === 1) change("code", (settings.code + id).slice(0, 10));
     }
     cursor = true;
@@ -235,5 +252,7 @@ export function createComputer(setKey, events = {}) {
     clock += dt;
     if (clock > 0.55) { clock = 0; if (PAGES[page] === "CODE") { cursor = !cursor; refresh(); } }
   }
-  return { update, press, refresh, setColor(hex) { color = hex; refresh(); }, get page() { return PAGES[page]; } };
+  return { update, press, refresh, setColor(hex) { color = hex; refresh(); },
+    // Called by the game whenever the room changes: { room, state, players }.
+    setNet(status) { net = status; message = ""; refresh(); }, get page() { return PAGES[page]; } };
 }

@@ -9,6 +9,10 @@ import { bootProgress, advancePlayer, contactFeedback, fingerTargets, mouthOpen,
 import { createComputer } from "./computer.js";
 import { settings, volume } from "./settings.js";
 import assets from "./assets.js";
+import { createNet } from "./net.js";
+import { NET } from "./netconfig.js";
+import { createVoice } from "./voice.js";
+import { createSmoother, moved, packPose, unpackPose } from "./netcode.js";
 var SMOOTH_TURN = Math.PI / 6; // radians per second for each step of TURN SPEED
 var CURL_SPEED = 18;
 var UP2 = new THREE3.Vector3(0, 1, 0);
@@ -43,12 +47,112 @@ async function createGame(container, options) {
   const player = new Monkey(template, options.color);
   scene.add(player.group);
   // The computer at spawn: fingertips press its keys (see computer.js).
-  const applySettings = () => { mirror.glass.visible = settings.mirror; };
+  const applySettings = () => { mirror.glass.visible = settings.mirror; voice.apply(); };
   const computer = createComputer(keys, {
-    onColor(hex) { player.setColor(hex); options.onColorChange?.(hex); },
+    onColor(hex) { player.setColor(hex); net.setColor(hex); options.onColorChange?.(hex); },
     onChange: applySettings,
-    onPress(hand) { playSound(keySound, "keys"); buzz(hand, 0.35, 18); }
+    onPress(hand) { playSound(keySound, "keys"); buzz(hand, 0.35, 18); },
+    onJoin(code) { net.join(code); },
+    onPublic() { net.joinPublic(); },
+    onLeave() { net.leave(); },
+    voice: () => voice.status()
   });
+  // ---- Online rooms (net.js): the other players' monkeys ----
+  const remotes = new Map(); // id -> { monkey, smoother, pose }
+  const remotePose = () => ({ headPos: new THREE3.Vector3, headQuat: new THREE3.Quaternion, hands: [null, null], spare: [emptyHand(), emptyHand()] });
+  function removeRemote(id) {
+    const remote = remotes.get(id);
+    if (!remote) return;
+    scene.remove(remote.monkey.group);
+    for (const mesh of remote.monkey.meshes) for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) mat.dispose();
+    remotes.delete(id);
+  }
+  const net = createNet({
+    onStatus(status) { computer.setNet(status); },
+    onPlayers(list) {
+      for (const id of [...remotes.keys()]) if (!list.some((p) => p.id === id)) removeRemote(id);
+      for (const { id, color } of list) {
+        let remote = remotes.get(id);
+        if (!remote) {
+          remote = { monkey: new Monkey(template, color), smoother: createSmoother(), pose: remotePose(), color };
+          remote.monkey.group.visible = false; // until their first movement arrives
+          scene.add(remote.monkey.group);
+          remotes.set(id, remote);
+        } else if (remote.color !== color) { remote.color = color; remote.monkey.setColor(color); }
+      }
+      voice.setPlayers(list.map((p) => p.id));
+    },
+    onPose(id, data) {
+      const pose = unpackPose(data);
+      if (pose) remotes.get(id)?.smoother.push(pose);
+    },
+    onEvent(name, data, from) {
+      if (name === "voice") { void voice.receive(from, data); return; }
+      if (name === "gate" && gates.gates[data?.n]) setGate(gates.gates[data.n], data.t ? 1 : 0);
+      else if (name === "glass" && glass.windows[data?.n] && Array.isArray(data.p) && Array.isArray(data.v) && [...data.p, ...data.v].every(Number.isFinite)) {
+        const g = glass.windows[data.n];
+        if (g.broken) return;
+        glass.smash(g, { x: data.p[0], y: data.p[1], z: data.p[2] }, { x: data.v[0], y: data.v[1], z: data.v[2] });
+        wasBroken[data.n] = true;
+        playGlassSound({ strong: data.s === true });
+      } else if (name === "world" && Array.isArray(data?.g) && Array.isArray(data?.w)) {
+        // What a newcomer is told: which gates are open and which windows are already broken.
+        gates.gates.forEach((g, i) => setGate(g, data.g[i] ? 1 : 0));
+        glass.windows.forEach((g, i) => {
+          if (!data.w[i] || g.broken) return;
+          glass.smash(g, { x: (g.x[0] + g.x[1]) / 2, y: (g.y[0] + g.y[1]) / 2, z: g.z }, { x: 0, y: 0, z: 0 });
+          wasBroken[i] = true;
+        });
+      }
+    },
+    onNewcomer() { net.sendEvent("world", { g: gates.gates.map((g) => g.target), w: glass.windows.map((g) => (g.broken ? 1 : 0)) }); }
+  });
+  net.setColor(options.color);
+  const voice = createVoice({ id: net.id, send(message) { net.sendEvent("voice", message); }, onStatus() { if (computer.page === "VOICE") computer.refresh(); } });
+  // A gate somebody else opened or closed.
+  function setGate(g, target) {
+    if (g.target === target) return;
+    g.target = target;
+    playGateSounds({ pressed: false, moving: 1 - Math.abs(g.target - g.open) });
+  }
+  const gateTargets = gates.gates.map((g) => g.target);
+  const wasBroken = glass.windows.map(() => false);
+  let sendClock = 0, idleClock = 0, lastSent = null;
+  // Send our own movement: often while moving, rarely while still. Nothing is sent while alone.
+  function sendPose(dt) {
+    sendClock += dt; idleClock += dt;
+    if (net.status.state !== "ONLINE" || !net.others.length || sendClock < 1 / NET.SEND_HZ) return;
+    const data = packPose(pose, mouth);
+    if (!moved(data, lastSent) && idleClock < 1 / NET.IDLE_HZ) return;
+    sendClock = 0; idleClock = 0; lastSent = data;
+    net.sendPose(data);
+  }
+  const earForward = new THREE3.Vector3, earUp = new THREE3.Vector3;
+  function updateVoices() {
+    earForward.set(0, 0, -1).applyQuaternion(pose.headQuat);
+    earUp.set(0, 1, 0).applyQuaternion(pose.headQuat);
+    voice.update(pose.headPos, earForward, earUp, (id) => {
+      const remote = remotes.get(id);
+      return remote?.smoother.quiet < 5 && remote.monkey.group.visible ? remote.pose.headPos : null;
+    });
+  }
+  function updateRemotes(dt) {
+    for (const { monkey, smoother, pose: target } of remotes.values()) {
+      const now = smoother.step(dt);
+      monkey.group.visible = Boolean(now) && smoother.quiet < 5; // hide anyone who has gone silent
+      if (!monkey.group.visible) continue;
+      target.headPos.fromArray(now.head);
+      target.headQuat.fromArray(now.headQ);
+      now.hands.forEach((hand, i) => {
+        if (!hand) { target.hands[i] = null; return; }
+        const spare = target.spare[i];
+        spare.pos.fromArray(hand.pos); spare.quat.fromArray(hand.quat); spare.curls = hand.curls;
+        target.hands[i] = spare;
+      });
+      monkey.setMouth(now.mouth);
+      monkey.setPose(target);
+    }
+  }
   computer.setColor(options.color);
   applySettings();
   const fingertips = [new THREE3.Vector3(), new THREE3.Vector3()];
@@ -222,13 +326,26 @@ async function createGame(container, options) {
       input.hands[i] = grip ? toWorldAxes(grip.transform.position) : null;
     }
     const headAt = { x: state.pos.x + input.head.x, y: state.pos.y + input.head.y, z: state.pos.z + input.head.z };
-    if (!introActive) playGateSounds(gates.update(dt, state.hands.map((h) => (h.init ? h.pos : null)), headAt));
+    if (!introActive) {
+      const pressed = gates.update(dt, state.hands.map((h) => (h.init ? h.pos : null)), headAt);
+      playGateSounds(pressed);
+      // Tell the room about a gate this player just opened or closed.
+      gates.gates.forEach((g, i) => {
+        if (pressed.pressed && g.target !== gateTargets[i]) net.sendEvent("gate", { n: i, t: g.target });
+        gateTargets[i] = g.target;
+      });
+    }
     // Before moving: a window that is about to be hit hard enough breaks first, so the player flies on through.
     const smashed = introActive ? null : glass.update(dt, state, input);
     if (smashed) {
       playGlassSound(smashed);
       for (const hand of [0, 1]) buzz(hand, smashed.strong ? 1 : 0.7, smashed.strong ? 180 : 110);
     }
+    // Tell the room about a window this player just broke.
+    glass.windows.forEach((g, i) => {
+      if (smashed && g.broken && !wasBroken[i]) net.sendEvent("glass", { n: i, p: [headAt.x, headAt.y, g.z], v: [state.vel.x, state.vel.y, state.vel.z].map((v) => Math.round(v * 100) / 100), s: smashed.strong });
+      wasBroken[i] = g.broken;
+    });
     advancePlayer(introActive, state, input, boxesNear(headAt), dt, SPAWN, stepPlayer);
     // Every surface vibrates and plays its own step sound, except glass, which only vibrates.
     for (let i = 0; i < 2; i++) {
@@ -260,7 +377,7 @@ async function createGame(container, options) {
       pose.hands[i] = target;
     }
   }
-  // Microphone: only its loudness is read, to open the mouth. Nothing is recorded or sent.
+  // Microphone: its loudness opens the mouth, and in an online room voice.js sends it to the other players. Nothing is recorded.
   let mic = null;
   let mouth = 0;
   async function micNeedsPrompt() {
@@ -272,14 +389,15 @@ async function createGame(container, options) {
     }
   }
   async function enableMic() {
+    const context = voice.unlock(); // also without a microphone: others can still be heard
     if (mic) return true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const context = new (window.AudioContext || window.webkitAudioContext)();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       const analyser = context.createAnalyser();
       analyser.fftSize = 512;
       context.createMediaStreamSource(stream).connect(analyser);
-      mic = { stream, context, analyser, samples: new Float32Array(analyser.fftSize) };
+      mic = { stream, analyser, samples: new Float32Array(analyser.fftSize) };
+      voice.setMic(stream.getAudioTracks()[0]);
       return true;
     } catch {
       return false;
@@ -353,6 +471,9 @@ async function createGame(container, options) {
     player.setMouth(mouth);
     player.setHeadVisible(!inVR);
     player.setPose(pose);
+    if (inVR && !introActive) sendPose(dt);
+    updateRemotes(Math.min(dt, 0.1));
+    updateVoices();
     if (!introActive) computer.update(Math.min(dt, 0.1), inVR || demoOverride ? readFingertips() : [null, null]);
     updateIntro();
     // True planar mirror: reflect the actual viewer across the glass, render
@@ -409,13 +530,14 @@ async function createGame(container, options) {
     bootAudio.pause();
     applyAtmosphere(scene);
     container.dataset.phase = "menu";
+    net.leave(); // taking the headset off leaves the room
     options.onSessionChange(false);
     onResize();
   };
   renderer.xr.addEventListener("sessionstart", onStart);
   renderer.xr.addEventListener("sessionend", onEnd);
   if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-    window.__gronk = { state, player, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
+    window.__gronk = { net, voice, remotes, pose, sendPose, state, player, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
       stepVR, renderer, scene, rig, camera,
@@ -438,16 +560,18 @@ async function createGame(container, options) {
     setColor(color) {
       player.setColor(color);
       computer.setColor(color);
+      net.setColor(color);
     },
     dispose() {
       window.removeEventListener("resize", onResize);
       renderer.xr.removeEventListener("sessionstart", onStart);
       renderer.xr.removeEventListener("sessionend", onEnd);
+      net.leave();
       renderer.xr.getSession()?.end().catch(() => {
         return;
       });
       mic?.stream.getTracks().forEach((track) => track.stop());
-      void mic?.context.close();
+      voice.close();
       renderer.setAnimationLoop(null);
       mirror.target.dispose();
       mirror.material.dispose();
