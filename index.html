@@ -23,7 +23,8 @@
     animations and sounds), scripts/nav.js (finding his way). His model is Rictus.fbx; his sounds are made by tools/make_monster_sounds.py
   - Blood splashes and puddles: scripts/blood.js
   - Prop models: models/ (made by tools/make_models.py; the game does not need tools/)
-  - Movement feel and body collision: TUNING in scripts/locomotion.js
+  - Movement feel in VR and body collision: TUNING in scripts/locomotion.js
+  - Playing on a PC: movement feel is WALK in scripts/walk.js; keys, mouse, hands and view: scripts/desktop.js
   - Arms, fingers, thumb and body tilt: the values at the top of scripts/monkey.js
   - File names of the model, sounds and textures: scripts/assets.js
   VR only starts from a web address that begins with https:// (or localhost),
@@ -44,7 +45,7 @@
   .button { display: block; box-sizing: border-box; width: 100%; border: 3px solid #fff; border-radius: 6px; cursor: pointer; text-decoration: none; text-align: center;
     font-family: "Anton", Impact, "Arial Narrow Bold", sans-serif; font-weight: 400; letter-spacing: .02em; transition: background-color .12s, border-color .12s, color .12s, transform .08s; }
   .play { padding: 12px 20px 14px; font-size: clamp(48px, 7vw, 68px); line-height: 1.1; background: #fff; color: #000; }
-  .spectate { padding: 8px 20px 10px; font-size: 27px; line-height: 1.2; background: #000; color: #fff; }
+  .small { padding: 8px 20px 10px; font-size: 27px; line-height: 1.2; background: #000; color: #fff; }
   .button:hover:not(:disabled) { background: var(--violet); border-color: var(--violet); color: #fff; }
   .button:active:not(:disabled) { transform: translateY(2px); }
   .button:focus-visible { outline: 3px solid var(--violet); outline-offset: 4px; }
@@ -53,7 +54,23 @@
   .note.loud { color: #fff; }
   footer { margin-top: clamp(24px, 4vh, 64px); display: grid; gap: 18px; justify-items: center; max-width: 40em; color: var(--quiet); font-size: 16px; }
   footer p { margin: 0; text-wrap: balance; }
-  @media (prefers-reduced-motion: reduce) { .button { transition: none; } }
+  /* On screen while playing on a PC */
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  #prompt, #typing, #controls { position: absolute; left: 50%; transform: translateX(-50%); padding: 8px 16px; background: rgba(0, 0, 0, .72); border-radius: 6px; white-space: nowrap; }
+  #prompt { bottom: 24%; font-size: 21px; font-weight: 500; }
+  #typing { bottom: 20px; display: flex; align-items: center; gap: 10px; pointer-events: auto; }
+  #typing button { font: inherit; color: #fff; background: #26262c; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  #typing button:hover, #typing button:focus-visible { background: var(--violet); }
+  #controls { bottom: 20px; transition: opacity .6s 4s; }
+  #controls.gone { opacity: 0; }
+  kbd { display: inline-block; min-width: 1.1em; padding: 0 6px; border-radius: 4px; background: #fff; color: #000; font: inherit; font-weight: 500; text-align: center; }
+  #typing kbd { font-size: 14px; }
+  #pause { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 20px; background: rgba(0, 0, 0, .74); text-align: center; cursor: pointer; }
+  #pause .buttons { width: min(100%, 340px); }
+  #pause .play { font-size: 44px; }
+  .keys { display: grid; grid-template-columns: auto auto; gap: 8px 16px; margin: 0; align-items: baseline; }
+  .keys dt { text-align: right; } .keys dd { margin: 0; text-align: left; }
+  @media (prefers-reduced-motion: reduce) { .button, #controls { transition: none; } }
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@400;500&display=swap">
 <script type="importmap">
@@ -62,17 +79,43 @@
 </head>
 <body>
 <div id="game"></div>
+<div id="hud" hidden>
+  <div id="prompt" hidden><kbd>E</kbd> to Interact</div>
+  <div id="controls" hidden><kbd>WASD</kbd> move &nbsp; <kbd>Space</kbd> jump, and again at a wall to bounce &nbsp; <kbd>1</kbd> wave</div>
+  <div id="typing" hidden>Type on your keyboard
+    <button type="button" data-key="OPTION1"><kbd>F1</kbd> Option 1</button>
+    <button type="button" data-key="OPTION2"><kbd>F2</kbd> Option 2</button>
+    <button type="button" data-key="OPTION3"><kbd>F3</kbd> Option 3</button>
+    <button type="button"><kbd>Esc</kbd> Leave</button>
+  </div>
+</div>
+<div id="pause" hidden>
+  <div class="buttons">
+    <button id="resume" class="button play" type="button">Click to play</button>
+    <button id="leave" class="button small" type="button">Back to menu</button>
+  </div>
+  <dl class="keys">
+    <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Move</dd>
+    <dt>Mouse</dt><dd>Look around</dd>
+    <dt><kbd>Space</kbd></dt><dd>Jump. Press it again in the air, next to a wall, to bounce off</dd>
+    <dt><kbd>1</kbd></dt><dd>Wave</dd>
+    <dt><kbd>E</kbd></dt><dd>Use the computer and door buttons</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Let go of the mouse</dd>
+  </dl>
+</div>
 <div id="menu">
   <main class="page">
     <h1><img src="./gronklogo.png" alt="GRONK" width="2037" height="772"></h1>
     <p class="subtitle">Big arms. Bad ideas.</p>
     <div class="buttons">
       <button id="play" class="button play" type="button" disabled>Loading</button>
-      <a id="spectate" class="button spectate" href="./test.html" hidden>Spectate</a>
+      <button id="vr" class="button small" type="button" hidden>Play in VR</button>
+      <a id="spectate" class="button small" href="./test.html" hidden>Spectate</a>
     </div>
     <p id="note" class="note" role="status" hidden></p>
     <footer>
-      <p>Push off the floor and walls with your hands to move. Swing down fast to jump. The right stick turns you.</p>
+      <p>In VR: push off the floor and walls with your hands to move. Swing down fast to jump. The right stick turns you.</p>
+      <p id="pc-keys" hidden>On a PC: WASD to move, mouse to look, Space to jump. Press Space again against a wall to bounce off it.</p>
       <p>If you allow the microphone, players in your online room can hear you, and your gronk's mouth moves when you talk. The game never records you. You can mute yourself on the computer's Voice page.</p>
       <p>Voice chat connects players directly, so someone in your room could find out your internet (IP) address. Turn voice chat off before joining strangers if you don't want that.</p>
     </footer>
