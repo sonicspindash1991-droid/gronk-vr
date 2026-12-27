@@ -8,6 +8,8 @@ export const DEFAULTS = {
   snapAngle: 30,        // degrees per flick
   turnSpeed: 5,         // 1-9, smooth turning only
   deadzone: 25,         // % the stick must move before smooth turning starts
+  mouse: 5,             // 1-9, how fast the mouse looks around (PC only)
+  fov: 80,              // how wide the view is, in degrees from top to bottom (PC only)
   vibration: true,
   mouth: true,          // microphone opens the monkey's mouth
   mirror: true,
@@ -16,7 +18,7 @@ export const DEFAULTS = {
   master: 100, steps: 70, doors: 85, glass: 90, monster: 100, keys: 60, boot: 100, voices: 100   // volumes, %
 };
 export const CHOICES = { turning: ["SNAP", "SMOOTH", "OFF"], snapAngle: [15, 30, 45, 60, 90] };
-const RANGES = { turnSpeed: [1, 9], deadzone: [5, 60], master: [0, 100], steps: [0, 100], doors: [0, 100], glass: [0, 100], monster: [0, 100], keys: [0, 100], boot: [0, 100], voices: [0, 100] };
+const RANGES = { mouse: [1, 9], fov: [60, 100], turnSpeed: [1, 9], deadzone: [5, 60], master: [0, 100], steps: [0, 100], doors: [0, 100], glass: [0, 100], monster: [0, 100], keys: [0, 100], boot: [0, 100], voices: [0, 100] };
 
 // Ignore anything saved that is not a sensible value.
 function valid(name, value) {

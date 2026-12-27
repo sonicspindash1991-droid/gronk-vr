@@ -116,15 +116,22 @@ const PAGES = ["CODE", "COLOR", "SETTINGS", "PARTY", "VOICE", "AUDIO"];
 const yes = (v) => (v ? "ON" : "OFF");
 const percent = (name, size = 10) => ({ value: () => `${settings[name]}%`, change: (d) => step(name, d, size) });
 const toggle = (name) => ({ value: () => yes(settings[name]), change: (d) => step(name, d) });
-const SETTINGS_ROWS = [
+const VR_ROWS = [
   { label: "TURNING", value: () => settings.turning, change: (d) => step("turning", d) },
   { label: () => (settings.turning === "SNAP" ? "SNAP ANGLE" : "TURN SPEED"), value: () => (settings.turning === "SNAP" ? settings.snapAngle : settings.turnSpeed), change: (d) => step(settings.turning === "SNAP" ? "snapAngle" : "turnSpeed", d) },
   { label: "STICK DEADZONE", ...percent("deadzone", 5) },
-  { label: "VIBRATION", ...toggle("vibration") },
+  { label: "VIBRATION", ...toggle("vibration") }
+];
+const PC_ROWS = [
+  { label: "MOUSE SPEED", value: () => settings.mouse, change: (d) => step("mouse", d) },
+  { label: "FIELD OF VIEW", value: () => settings.fov, change: (d) => step("fov", d, 5) }
+];
+const BOTH_ROWS = [
   { label: "MIC MOVES MOUTH", ...toggle("mouth") },
   { label: "MIRROR", ...toggle("mirror") },
   { label: "RESET SETTINGS", value: () => "PRESS", change: resetSettings }
 ];
+let SETTINGS_ROWS = [...VR_ROWS, ...BOTH_ROWS];
 const AUDIO_ROWS = [{ label: "ALL SOUND", ...percent("master") }, { label: "HAND STEPS", ...percent("steps") }, { label: "DOORS", ...percent("doors", 5) }, { label: "BREAKING GLASS", ...percent("glass") }, { label: "MONSTER", ...percent("monster") }, { label: "KEY CLICKS", ...percent("keys") }, { label: "START-UP SOUND", ...percent("boot") }];
 const VOICE_ROWS = [{ label: "VOICE CHAT", ...toggle("voice") }, { label: "MY MIC", value: () => (settings.mic ? "ON" : "MUTED"), change: (d) => step("mic", d) }, { label: "VOICES", ...percent("voices") }];
 const CHANNELS = [["R", "#ff6a4a"], ["G", "#4dff5a"], ["B", "#6a6cff"]];
@@ -135,7 +142,7 @@ export function createComputer(setKey, events = {}) {
   let page = 0, row = 0, message = "", cursor = true, clock = 0, color = "#ffffff";
   let net = { room: null, state: "SOLO", players: 1 }; // from net.js; stays SOLO where there is no online play (test.html)
   const NET_WORDS = { JOINING: "JOINING...", ONLINE: "YOU ARE IN!", FULL: "THAT ROOM IS FULL", ERROR: "CAN'T CONNECT. TRY AGAIN" };
-  const depth = KEYS.map(() => 0), held = [null, null], ready = [false, false], local = new THREE.Vector3();
+  const depth = KEYS.map(() => 0), typed = KEYS.map(() => 0), held = [null, null], ready = [false, false], local = new THREE.Vector3();
   const digits = () => [1, 3, 5].map((i) => Math.round((parseInt(color.slice(i, i + 2), 16) / 255) * 9));
 
   function rowsPage(rows) {
@@ -227,6 +234,20 @@ export function createComputer(setKey, events = {}) {
     cursor = true;
     refresh();
   }
+  // ---- Playing on a PC: the real keyboard presses the keys ----
+  function tap(id) {
+    const i = KEYS.findIndex((k) => k.id === id);
+    if (i < 0) return;
+    typed[i] = 0.11; // stays down this long
+    press(id);
+    events.onPress?.(id === "BACK" || KEYS[i].x > 0 ? 1 : 0);
+  }
+  // Where a key is in the world; up = how far above it.
+  function keySpot(id, target, up = 0) {
+    const k = KEYS.find((key) => key.id === id);
+    return target.set(k.x, TOP + up, k.z).applyMatrix4(place);
+  }
+  function setPC(on) { SETTINGS_ROWS = [...(on ? PC_ROWS : VR_ROWS), ...BOTH_ROWS]; row = 0; refresh(); }
   // tips: the two fingertips in world space (null when a hand is not tracked).
   function update(dt, tips) {
     tips.forEach((tip, hand) => {
@@ -244,7 +265,8 @@ export function createComputer(setKey, events = {}) {
       events.onPress?.(hand);
     });
     for (let i = 0; i < depth.length; i++) {
-      const want = held.includes(i) ? 0.022 : 0;
+      const want = held.includes(i) || typed[i] > 0 ? 0.022 : 0;
+      typed[i] -= dt;
       if (depth[i] === want) continue;
       depth[i] = Math.abs(want - depth[i]) < 0.001 ? want : depth[i] + (want - depth[i]) * Math.min(1, dt * 28);
       setKey(i, depth[i]);
@@ -252,7 +274,7 @@ export function createComputer(setKey, events = {}) {
     clock += dt;
     if (clock > 0.55) { clock = 0; if (PAGES[page] === "CODE") { cursor = !cursor; refresh(); } }
   }
-  return { update, press, refresh, setColor(hex) { color = hex; refresh(); },
+  return { update, press, refresh, tap, keySpot, setPC, setColor(hex) { color = hex; refresh(); },
     // Called by the game whenever the room changes: { room, state, players }.
     setNet(status) { net = status; message = ""; refresh(); }, get page() { return PAGES[page]; } };
 }

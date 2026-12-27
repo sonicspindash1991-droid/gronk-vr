@@ -234,4 +234,4 @@ function stepPlayer(state, input, boxes, rawDt, spawn) {
 }
 
 
-export { TUNING, createPlayer, respawn, resetHands, stepPlayer };
+export { TUNING, closestOnBox, createPlayer, depenetrate, overlaps, respawn, resetHands, stepPlayer, sweep };

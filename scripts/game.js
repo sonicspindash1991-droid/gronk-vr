@@ -12,9 +12,11 @@ import assets from "./assets.js";
 import { createNet } from "./net.js";
 import { NET } from "./netconfig.js";
 import { createVoice } from "./voice.js";
+import { WALK } from "./walk.js";
 import { createSmoother, moved, packPose, unpackPose } from "./netcode.js";
 import { createRictus } from "./rictus.js";
 import { KILL } from "./rictus_brain.js";
+import { createDesktop } from "./desktop.js";
 var SMOOTH_TURN = Math.PI / 6; // radians per second for each step of TURN SPEED
 var CURL_SPEED = 18;
 var UP2 = new THREE3.Vector3(0, 1, 0);
@@ -63,6 +65,7 @@ async function createGame(container, options) {
     onLeave() { net.leave(); },
     voice: () => voice.status()
   });
+  const desktop = createDesktop({ canvas: renderer.domElement, computer, gates, onMenu: () => leavePC() }); // playing without a headset
   // ---- Online rooms (net.js): the other players' monkeys ----
   const remotes = new Map(); // id -> { monkey, smoother, pose }
   const remotePose = () => ({ headPos: new THREE3.Vector3, headQuat: new THREE3.Quaternion, hands: [null, null], spare: [emptyHand(), emptyHand()] });
@@ -199,7 +202,9 @@ async function createGame(container, options) {
   }
   function toStart() {
     respawn(state, SPAWN);
-    lastHandTouch = [false, false];
+    if (desktop.on && !starting) desktop.reset();
+    lastHandTouch = [desktop.on, desktop.on]; // on a PC the hands already rest on the floor
+    state.grounded = desktop.on;
     yaw = SPAWN.yaw;
     turnArmed = true;
   }
@@ -222,7 +227,7 @@ async function createGame(container, options) {
   // Boot intro overlay (black screen + logo)
   const introGroup = new THREE3.Group();
   const blackMat = new THREE3.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
-  const blackPlane = new THREE3.Mesh(new THREE3.PlaneGeometry(5, 5), blackMat);
+  const blackPlane = new THREE3.Mesh(new THREE3.PlaneGeometry(14, 14), blackMat);
   blackPlane.position.z = -1.5;
   blackPlane.renderOrder = 1000;
   introGroup.add(blackPlane);
@@ -303,6 +308,7 @@ async function createGame(container, options) {
   let turnArmed = true;
   let last = 0;
   let ready = false;
+  let starting = false;
   const pose = {
     headPos: new THREE3.Vector3,
     headQuat: new THREE3.Quaternion,
@@ -380,9 +386,56 @@ async function createGame(container, options) {
       const grip = grips[i];
       input.hands[i] = grip ? toWorldAxes(grip.transform.position) : null;
     }
+    stepWorld(dt, input, state.hands.map((h) => (h.init && !dying ? h.pos : null)), (boxes) => advancePlayer(introActive, state, input, boxes, dt, SPAWN, stepPlayer));
+    rig.position.set(state.pos.x, state.pos.y, state.pos.z);
+    rig.rotation.set(0, yaw, 0);
+    yawQuat.setFromAxisAngle(UP2, yaw);
+    pose.headPos.set(state.pos.x + input.head.x, state.pos.y + input.head.y, state.pos.z + input.head.z);
+    const ho = viewer.transform.orientation;
+    pose.headQuat.set(ho.x, ho.y, ho.z, ho.w).premultiply(yawQuat);
+    for (let i = 0;i < 2; i++) {
+      const grip = grips[i];
+      const hand = state.hands[i];
+      if (introActive || !grip || !hand.init) {
+        pose.hands[i] = null;
+        continue;
+      }
+      const target = handPoses[i];
+      target.pos.set(hand.pos.x, hand.pos.y, hand.pos.z);
+      const o = grip.transform.orientation;
+      target.quat.set(o.x, o.y, o.z, o.w).premultiply(yawQuat);
+      target.curls = curls[i];
+      pose.hands[i] = target;
+    }
+  }
+  // The same for a player on a PC: desktop.js stands in for the headset and the controllers.
+  const EYES = { x: 0, y: WALK.EYES, z: 0 };
+  function stepPC(dt) {
+    if (dying) { stepDying(dt); desktop.caught(dt); }
+    yaw = desktop.look(yaw);
+    const input = { head: EYES, hands: [null, null] };
+    stepWorld(dt, input, introActive || dying ? [null, null] : desktop.press(state, yaw, dt), (boxes) => {
+      if (introActive) return;
+      yaw = desktop.move(state, boxes, dt, yaw);
+      desktop.head(state, yaw, dt, pose.headPos, pose.headQuat);
+      desktop.hands(state, yaw, dt, pose.headPos, boxes, handPoses);
+    });
+    if (introActive || dying) {
+      desktop.head(state, yaw, 0, pose.headPos, pose.headQuat);
+      if (dying) handPoses.forEach((hand, i) => { // arms up, shaking
+        const side = i ? 1 : -1, t = dying.time * 24;
+        hand.pos.set(side * (0.34 + 0.05 * Math.sin(t + i)), -0.12 + 0.1 * Math.sin(t * 0.9 + i * 2), -0.34).applyQuaternion(pose.headQuat).add(pose.headPos);
+        hand.quat.setFromAxisAngle(tmp.set(1, 0, 0), 0.9).premultiply(pose.headQuat);
+      });
+    }
+    pose.hands[0] = introActive ? null : handPoses[0]; pose.hands[1] = introActive ? null : handPoses[1];
+    desktop.view(camera, pose.headPos, yaw, dt);
+  }
+  // What happens around a player each frame, headset or not. fingers: hands that can press a door button. move: moves the player.
+  function stepWorld(dt, input, fingers, move) {
     const headAt = { x: state.pos.x + input.head.x, y: state.pos.y + input.head.y, z: state.pos.z + input.head.z };
     if (!introActive) {
-      const pressed = gates.update(dt, state.hands.map((h) => (h.init && !dying ? h.pos : null)), headAt);
+      const pressed = gates.update(dt, fingers, headAt);
       playGateSounds(pressed);
       // Tell the room about a gate this player just opened or closed.
       gates.gates.forEach((g, i) => {
@@ -410,7 +463,7 @@ async function createGame(container, options) {
         hand.touching = false; hand.init = Boolean(h);
         if (h) hand.pos = { x: state.pos.x + h.x, y: state.pos.y + h.y, z: state.pos.z + h.z };
       });
-    } else advancePlayer(introActive, state, input, boxesNear(headAt), dt, SPAWN, stepPlayer);
+    } else move(boxesNear(headAt));
     // Every surface vibrates and plays its own step sound, except glass, which only vibrates.
     for (let i = 0; i < 2; i++) {
       const hand = state.hands[i];
@@ -419,26 +472,6 @@ async function createGame(container, options) {
       if (feedback.sound) playStep(stepSounds[feedback.sound]);
       if (feedback.pulse) buzz(i, 0.5, 25);
       lastHandTouch[i] = introActive ? false : hand.touching;
-    }
-    rig.position.set(state.pos.x, state.pos.y, state.pos.z);
-    rig.rotation.set(0, yaw, 0);
-    yawQuat.setFromAxisAngle(UP2, yaw);
-    pose.headPos.set(state.pos.x + input.head.x, state.pos.y + input.head.y, state.pos.z + input.head.z);
-    const ho = viewer.transform.orientation;
-    pose.headQuat.set(ho.x, ho.y, ho.z, ho.w).premultiply(yawQuat);
-    for (let i = 0;i < 2; i++) {
-      const grip = grips[i];
-      const hand = state.hands[i];
-      if (introActive || !grip || !hand.init) {
-        pose.hands[i] = null;
-        continue;
-      }
-      const target = handPoses[i];
-      target.pos.set(hand.pos.x, hand.pos.y, hand.pos.z);
-      const o = grip.transform.orientation;
-      target.quat.set(o.x, o.y, o.z, o.w).premultiply(yawQuat);
-      target.curls = curls[i];
-      pose.hands[i] = target;
     }
   }
   // Microphone: its loudness opens the mouth, and in an online room voice.js sends it to the other players. Nothing is recorded.
@@ -525,21 +558,24 @@ async function createGame(container, options) {
     const dt = last ? (time - last) / 1000 : 1 / 72;
     last = time;
     const inVR = renderer.xr.isPresenting && frame !== undefined;
-    // The home page covers the game completely, so after one warm-up picture there is nothing to draw until VR starts.
-    if (!inVR && ready && !demoOverride) return;
+    const active = inVR || desktop.on; // somebody is playing, seeing through the gronk's own eyes
+    // The home page covers the game completely, so after one warm-up picture there is nothing to draw until playing starts.
+    if (!active && ready && !demoOverride) return;
     if (inVR)
       stepVR(frame, dt);
+    else if (desktop.on)
+      stepPC(Math.min(dt, 0.1));
     else
       stepDemo(time);
     mouth = mouthOpen(mouth, micLoudness(), Math.min(dt, 0.05));
     player.setMouth(mouth);
-    player.setHeadVisible(!inVR);
+    player.setHeadVisible(!active);
     player.setPose(pose);
-    if (inVR && !introActive) sendPose(dt);
+    if (active && !introActive) sendPose(dt);
     updateRemotes(Math.min(dt, 0.1));
     updateVoices();
     if (!introActive) computer.update(Math.min(dt, 0.1), (inVR || demoOverride) && !dying ? readFingertips() : [null, null]);
-    if (inVR || demoOverride) updateRictus(Math.min(dt, 0.1), inVR && !introActive);
+    if (active || demoOverride) updateRictus(Math.min(dt, 0.1), active && !introActive);
     else rictus.rig.group.visible = false;
     updateIntro();
     updateBlack(dt);
@@ -556,11 +592,11 @@ async function createGame(container, options) {
     updateWorld(Math.min(dt, 0.1), pose.headPos, mirrorViewPos);
     if (settings.mirror && mirror.inView(mirrorViewPos, mirrorViewQuat)) {
       mirror.update(mirrorViewPos, mirrorViewQuat, camera.projectionMatrix, camera.near, camera.far);
-      // In VR the head is hidden from the player's own eyes, but it must be
+      // While playing, the head is hidden from the player's own eyes, but it must be
       // visible in the mirror. Restore the main-view visibility before drawing.
       player.setHeadVisible(true);
       mirror.render(renderer, scene);
-      player.setHeadVisible(!inVR);
+      player.setHeadVisible(!active);
     }
     renderer.render(scene, camera);
     if (!ready) {
@@ -579,7 +615,7 @@ async function createGame(container, options) {
   };
   window.addEventListener("resize", onResize);
   const onStart = () => {
-    toStart();
+    starting = true; toStart(); starting = false;
     dying = null; fade = 0;
     rictus.brain.reset();
     camera.position.set(0, 0, 0);
@@ -597,14 +633,27 @@ async function createGame(container, options) {
     bootAudio.pause();
     applyAtmosphere(scene);
     container.dataset.phase = "menu";
-    net.leave(); // taking the headset off leaves the room
+    net.leave(); // taking the headset off, or going back to the menu, leaves the room
     options.onSessionChange(false);
     onResize();
   };
+  function enterPC() {
+    if (desktop.on || renderer.xr.isPresenting) return;
+    desktop.start();
+    onStart();
+    rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); // desktop.js places the camera itself
+    onResize();
+  }
+  function leavePC() {
+    if (!desktop.on) return;
+    desktop.stop();
+    camera.fov = 65;
+    onEnd();
+  }
   renderer.xr.addEventListener("sessionstart", onStart);
   renderer.xr.addEventListener("sessionend", onEnd);
   if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-    window.__gronk = { rictus, updateRictus, updateBlack, updateRemotes, leader, get dying() { return dying; }, setAudio(context) { audio = context; }, net, voice, remotes, pose, sendPose, state, player, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
+    window.__gronk = { desktop, enterPC, leavePC, stepPC, toStart, setYaw(value) { yaw = value; }, rictus, updateRictus, updateBlack, updateRemotes, leader, get dying() { return dying; }, setAudio(context) { audio = context; }, net, voice, remotes, pose, sendPose, state, player, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
       stepVR, renderer, scene, rig, camera,
@@ -614,7 +663,9 @@ async function createGame(container, options) {
     };
   }
   return {
+    enterPC,
     async enterVR() {
+      if (desktop.on) return;
       if (!navigator.xr)
         throw new Error("no-webxr");
       const session = await navigator.xr.requestSession("immersive-vr", {

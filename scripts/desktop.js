@@ -1,0 +1,313 @@
+// Playing on a PC: mouse, keyboard, the eyes, and what the gronk's hands do meanwhile. How it moves is in walk.js.
+// game.js asks for one thing after another each frame: look(), move(), hands(), view().
+import * as THREE from "three";
+import { SCREEN, SPAWN } from "./map.js";
+import { TUNING, depenetrate } from "./locomotion.js";
+import { settings } from "./settings.js";
+import { WALK, createWalk, stepWalk } from "./walk.js";
+
+const MOUSE = 0.00044;           // radians per pixel for each step of MOUSE SPEED
+const REACH = 1.25;              // how far away you can use a door button
+const WAVE = 2.1;                // seconds
+const NOD = 0.55;                // the body hangs from the head, so the gronk nods less than you look up or down
+const AT_COMPUTER = { NEAR: 1.75, FOV: 44, TIME: 0.4, BACK: 0.76, UP: 0.13 }; // BACK, UP: where the view sits in front of the screen
+const RUN = { STRIDE: 2.1, DOWN: 0.42, FRONT: 0.62, LIFT: 0.26 }; // metres per full cycle, share of it a hand is on the floor, how far ahead it lands, how high it swings
+const PALM = 0.065;              // height of a resting hand above the floor
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const smooth = (t) => t * t * (3 - 2 * t);
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const UP = V(0, 1, 0), RIGHT = V(1, 0, 0), BACK = V(0, 0, 1);
+const turned = (axis, angle) => new THREE.Quaternion().setFromAxisAngle(axis, angle);
+// How a hand is held, before turning with the body. [left, right]
+const FLAT = [-1, 1].map((s) => turned(BACK, s * 1.45));                                      // palm on the floor
+const POINT = [-1, 1].map((s) => turned(BACK, s * 0.5));                                      // pushing a button
+const HELLO = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, 1), V(-1, 0, 0), V(0, -1, 0))); // right palm forward, fingers up
+
+export function createDesktop({ canvas, computer, gates, onMenu }) {
+  const $ = (id) => document.getElementById(id);
+  const hud = $("hud"), prompt = $("prompt"), typing = $("typing"), pause = $("pause"), controls = $("controls");
+  let mode = "off";              // off, play or computer
+  let paused = false;            // the mouse is not held by the page, so the keys do nothing
+  let playing = false;           // false during the start-up logo
+  let pitch = 0, moveX = 0, moveY = 0, space = false, use = false, wave = 0;
+  const held = new Set();
+  const walk = createWalk();
+  // Looks: how far each kind of hand movement is blended in, 0 to 1.
+  let run = 0, air = 0, phase = 0, bounce = 0, wall = null, bob = 0, dip = 0, dipSpeed = 0, near = 0;
+  let push = null;               // { spot, time, done }: reaching for a door button
+  let strike = null;             // { hand, id, time }: typing on the computer
+  const show = (element, on) => { if (element.hidden === on) element.hidden = !on; };
+
+  // ---- Holding the mouse ----
+  function setPaused(on) {
+    paused = on && mode === "play";
+    held.clear(); space = use = false;
+    show(pause, paused);
+  }
+  let loose = false;             // this browser never lets a page hold the mouse: drag to look instead
+  function refused(error) {
+    if (locked()) return;
+    if (["WrongDocumentError", "NotSupportedError", "TypeError"].includes(error?.name)) { loose = true; setPaused(false); }
+    else setPaused(true);        // only for now: another click does it
+  }
+  function lock() {
+    if (loose) { setPaused(false); return; }
+    try { canvas.requestPointerLock()?.catch?.(refused); } catch (error) { refused(error); }
+  }
+  const locked = () => document.pointerLockElement === canvas;
+  document.addEventListener("pointerlockchange", () => {
+    if (mode === "off") return;
+    if (locked()) { if (mode === "computer") document.exitPointerLock(); else setPaused(false); }
+    else if (mode === "play") setPaused(true); // Escape, or another window
+  });
+  document.addEventListener("pointerlockerror", () => { if (mode === "play" && !locked() && !loose) setPaused(true); });
+  pause.addEventListener("click", (event) => { if (!event.target.closest("#leave")) lock(); });
+  $("leave").addEventListener("click", () => onMenu());
+  addEventListener("mousemove", (event) => {
+    if (mode !== "play" || !(locked() || (loose && !paused && event.buttons))) return;
+    moveX += clamp(event.movementX, -400, 400); // browsers sometimes report one wild jump
+    moveY += clamp(event.movementY, -400, 400);
+  });
+
+  // ---- Keys ----
+  const KEYPAD = { ArrowUp: "UP", ArrowDown: "DOWN", ArrowLeft: "LEFT", ArrowRight: "RIGHT", Enter: "ENTER", Backspace: "BACK", F1: "OPTION1", F2: "OPTION2", F3: "OPTION3" };
+  function type(id) {
+    strike = { id, time: 0, hand: computer.keySpot(id, tmp).z < SCREEN.pos[2] ? 0 : 1 };
+    computer.tap(id);
+  }
+  function typeKey(event) {
+    if (event.key === "Escape") { event.preventDefault(); leaveComputer(); return; }
+    const id = KEYPAD[event.key] ?? (/^[a-z0-9]$/i.test(event.key) ? event.key.toUpperCase() : /^Digit\d$/.test(event.code) ? event.code.slice(5) : null); // Digit: keyboards where numbers need Shift
+    if (!id) return;
+    event.preventDefault();
+    if (!event.repeat || id === "BACK" || event.key.startsWith("Arrow")) type(id);
+  }
+  addEventListener("keydown", (event) => {
+    if (mode === "off" || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (mode === "computer") { typeKey(event); return; }
+    if (loose && event.key === "Escape" && !event.repeat) { setPaused(!paused); return; }
+    if (paused || !playing) return;
+    if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) held.add(event.code);
+    else if (event.code === "Space") { if (!event.repeat) space = true; }
+    else if (event.code === "KeyE") { if (!event.repeat) use = true; }
+    else if (event.code === "Digit1" || event.code === "Numpad1") { if (!event.repeat && !wave) wave = WAVE; }
+    else return;
+    event.preventDefault();
+    if (!controls.hidden && event.code !== "KeyE") controls.classList.add("gone");
+  });
+  addEventListener("keyup", (event) => held.delete(event.code));
+  addEventListener("blur", () => held.clear());
+  for (const button of typing.querySelectorAll("button")) button.addEventListener("click", () => {
+    button.blur(); // so Enter does not press it again
+    if (mode === "computer") button.dataset.key ? type(button.dataset.key) : leaveComputer();
+  });
+
+  // ---- The computer ----
+  function useComputer() {
+    mode = "computer";
+    held.clear(); wave = 0; strike = null;
+    show(typing, true); show(controls, false);
+    document.exitPointerLock?.();
+  }
+  function leaveComputer() {
+    if (mode !== "computer") return;
+    mode = "play";
+    show(typing, false); show(controls, !controls.classList.contains("gone"));
+    lock();
+  }
+
+  const tmp = V(), spot = V(), other = V(), turn = new THREE.Quaternion(), facing = new THREE.Quaternion(), eye = V(), eyeTurn = new THREE.Quaternion(), look = V();
+  const euler = new THREE.Euler(0, 0, 0, "YXZ");
+  const forward = (yaw) => look.set(0, 0, -1).applyEuler(euler.set(pitch, yaw, 0));
+  // What E would do from here: null, "computer" or a door button.
+  function target(state, yaw) {
+    const head = eye.set(state.pos.x, state.pos.y + WALK.EYES, state.pos.z), aim = forward(yaw);
+    tmp.set(...SCREEN.pos).sub(head);
+    const far = tmp.length();
+    if (tmp.x > 0.3 && far < AT_COMPUTER.NEAR && aim.dot(tmp) / far > 0.6) return "computer";
+    let best = null, most = 0.6;
+    for (const g of gates.gates) for (const b of g.gate.buttons) {
+      tmp.set(b.x, b.y, b.z).sub(head);
+      const away = tmp.length(), out = b.face === "+x" ? -tmp.x : b.face === "-x" ? tmp.x : b.face === "+z" ? -tmp.z : tmp.z;
+      if (away > REACH || out < 0.05 || aim.dot(tmp) / away < most) continue; // out: in front of the button, not behind its wall
+      most = aim.dot(tmp) / away; best = { button: b, open: g.target === 1 };
+    }
+    return best;
+  }
+
+  return {
+    get on() { return mode !== "off"; },
+    get mode() { return mode; },
+    get paused() { return paused; },
+    walk, target,
+    start() {
+      mode = "play"; pitch = 0; playing = false;
+      show(hud, true); show(prompt, false); show(typing, false); show(controls, false);
+      controls.classList.remove("gone");
+      setPaused(false);
+      computer.setPC(true);
+      lock();
+    },
+    stop() {
+      mode = "off"; setPaused(false);
+      show(hud, false);
+      computer.setPC(false);
+      if (locked()) document.exitPointerLock();
+    },
+    // Back at the start: the logo is gone, or Rictus got you.
+    reset() {
+      if (mode === "computer") leaveComputer();
+      if (!playing && mode !== "off") show(controls, true);
+      playing = true; pitch = 0; moveX = moveY = 0;
+      Object.assign(walk, createWalk());
+      run = air = bounce = wave = bob = dip = dipSpeed = near = 0; push = null;
+    },
+    // Caught: hands off the computer, eyes level.
+    caught(dt) {
+      if (mode === "computer") leaveComputer();
+      held.clear(); space = use = false; push = null; wave = 0;
+      show(prompt, false); show(controls, false);
+      pitch *= Math.exp(-dt * 10);
+      moveX = moveY = 0; near = 0; bob = dip = 0;
+    },
+    // Turns with the mouse. Returns the new yaw.
+    look(yaw) {
+      if (mode === "play" && playing) {
+        const speed = MOUSE * settings.mouse;
+        yaw -= moveX * speed;
+        pitch = clamp(pitch - moveY * speed, -1.5, 1.5);
+      }
+      moveX = moveY = 0;
+      return yaw;
+    },
+    // Hands for the gates (gates.js): only the one that pushes a button, and only once.
+    press(state, yaw, dt) {
+      const found = mode === "play" && playing && !paused && !push ? target(state, yaw) : null;
+      show(prompt, Boolean(found));
+      const words = found === "computer" ? "to Interact" : found?.open ? "to Close" : "to Open";
+      if (found && prompt.lastChild.textContent !== ` ${words}`) prompt.lastChild.textContent = ` ${words}`;
+      if (use && found === "computer") useComputer();
+      else if (use && found) push = { spot: V(found.button.x, found.button.y, found.button.z), time: 0, done: false };
+      use = false;
+      if (!push) return [null, null];
+      push.time += dt;
+      const now = !push.done && push.time > 0.13;
+      if (now) push.done = true;
+      const hands = [null, now ? push.spot : null];
+      if (push.time > 0.42) push = null;
+      return hands;
+    },
+    // One frame of moving. Turns the player to the computer while it is being used.
+    move(state, boxes, dt, yaw) {
+      if (mode === "computer") {
+        const k = 1 - Math.exp(-dt * 12);
+        state.pos = { x: state.pos.x + (SPAWN.x - state.pos.x) * k, y: state.pos.y + (SPAWN.y - state.pos.y) * k, z: state.pos.z + (SPAWN.z - state.pos.z) * k };
+        state.vel = { x: 0, y: 0, z: 0 };
+        state.grounded = true;
+        space = false;
+        pitch += (-0.25 - pitch) * k;
+        const back = Math.atan2(Math.sin(SPAWN.yaw - yaw), Math.cos(SPAWN.yaw - yaw));
+        return yaw + back * k;
+      }
+      const axis = (plus, minus) => Number(held.has(plus)) - Number(held.has(minus));
+      const wish = tmp.set(axis("KeyD", "KeyA"), 0, axis("KeyS", "KeyW")).normalize().applyAxisAngle(UP, yaw);
+      const news = stepWalk(state, walk, wish, space, boxes, dt, SPAWN);
+      space = false;
+      if (news.bounced) { bounce = 0.2; wall = news.bounced; dipSpeed -= 0.5; }
+      if (news.jumped) dipSpeed += 0.35;
+      if (news.landed) dipSpeed -= Math.min(1.5, news.landed * 0.2);
+      dip -= news.climbed; // the eyes glide over a ledge instead of jumping up
+      return yaw;
+    },
+    // Where the eyes are (game.js puts the gronk's head there), and which way the head points.
+    head(state, yaw, dt, position, quaternion) {
+      dt = Math.min(dt, 0.05);
+      const speed = Math.hypot(state.vel.x, state.vel.z), ease = (rate) => 1 - Math.exp(-dt * rate);
+      run += ((state.grounded ? clamp(speed / 1.6, 0, 1) : 0) - run) * ease(14);
+      air += ((state.grounded ? 0 : 1) - air) * ease(state.grounded ? 22 : 10);
+      if (state.grounded) phase = (phase + speed * dt / RUN.STRIDE) % 1;
+      if (run < 0.02) phase = 0.2;
+      dipSpeed += (-dip * 230 - dipSpeed * 25) * dt;
+      dip += dipSpeed * dt;
+      bob = Math.sin(phase * Math.PI * 4) * 0.011 * run;
+      position.set(state.pos.x, state.pos.y + WALK.EYES + clamp(dip, -0.26, 0.26) + bob, state.pos.z);
+      quaternion.setFromEuler(euler.set(pitch * NOD, yaw, 0));
+    },
+    // Puts both hands where they belong. poses: [{ pos, quat, curls }], also written to state.hands, which makes the step sounds.
+    hands(state, yaw, dt, headPos, boxes, poses) {
+      facing.setFromAxisAngle(UP, yaw);
+      wave = Math.max(0, wave - dt); bounce = Math.max(0, bounce - dt);
+      if (strike && (strike.time += dt) > 0.6) strike = null;
+      const speed = Math.hypot(state.vel.x, state.vel.z), n = walk.normal;
+      const way = other.set(speed > 0.1 ? state.vel.x / speed : 0, 0, speed > 0.1 ? state.vel.z / speed : 0);
+      const waving = wave ? smooth(clamp(Math.min((WAVE - wave) / 0.2, wave / 0.28), 0, 1)) : 0;
+      poses.forEach((hand, i) => {
+        const s = i ? 1 : -1, mine = state.hands[i];
+        // On the floor: resting, or taking turns to run. A hand that is down stays on its spot while the body passes over it.
+        const p = (phase + i * 0.5) % 1, down = p < RUN.DOWN, q = (p - RUN.DOWN) / (1 - RUN.DOWN), far = RUN.STRIDE * RUN.DOWN;
+        const along = down ? RUN.FRONT - p * RUN.STRIDE : RUN.FRONT - far + far * smooth(q), lift = down ? 0 : Math.sin(Math.PI * q) * RUN.LIFT;
+        spot.set(s * (0.31 - 0.05 * run), 0, -0.24 * (1 - run)).applyQuaternion(facing).addScaledVector(way, along * run);
+        spot.y = clamp(-(n.x * spot.x + n.z * spot.z) / n.y, -0.35, 0.35) + PALM + lift * run;
+        hand.quat.copy(facing).multiply(FLAT[i]).multiply(turn.setFromAxisAngle(RIGHT, -lift * run * 3));
+        // In the air: arms out, higher while falling.
+        if (air > 0.01) {
+          tmp.set(s * 0.4, 0.4 - clamp(state.vel.y, -5, 5) * 0.035, -0.36).applyQuaternion(facing);
+          spot.lerp(tmp, air);
+        }
+        spot.x += state.pos.x; spot.y += state.pos.y; spot.z += state.pos.z;
+        // Out of walls and crates.
+        const free = depenetrate(spot, TUNING.HAND_RADIUS, boxes).pos;
+        spot.set(free.x, free.y, free.z);
+        let touching = state.grounded && (run < 0.35 || down), curl = 0.12 + 0.25 * run * (down ? 0 : 1);
+        if (bounce) { // both hands shove the wall
+          tmp.set(wall.at.x + wall.n.x * 0.05 - wall.n.z * s * 0.2, wall.at.y - 0.08, wall.at.z + wall.n.z * 0.05 + wall.n.x * s * 0.2);
+          spot.lerp(tmp, smooth(clamp(bounce / 0.12, 0, 1)));
+          touching = bounce > 0.08;
+        }
+        if (push && i === 1) {
+          const k = smooth(clamp(Math.min(push.time / 0.13, (0.42 - push.time) / 0.2), 0, 1));
+          tmp.set(0, -0.02, 0.17).applyQuaternion(facing).add(push.spot); // the fingertips are this far ahead of the hand
+          spot.lerp(tmp, k); hand.quat.slerp(turn.copy(facing).multiply(POINT[i]), k);
+          touching = false;
+        }
+        if (waving && i === 1) {
+          const swing = Math.sin((WAVE - wave) * 11);
+          tmp.set(0.43 + swing * 0.07, 0.03, -0.54).applyQuaternion(facing).add(headPos);
+          spot.lerp(tmp, waving);
+          hand.quat.slerp(turn.copy(facing).multiply(HELLO).premultiply(turn2.setFromAxisAngle(tmp.set(0, 0, -1).applyQuaternion(facing), swing * 0.42)), waving);
+          touching = false; curl *= 1 - waving;
+        }
+        if (mode === "computer") { // over the keyboard; the right finger goes to each key you press
+          const typingNow = strike?.hand === i, hit = typingNow ? 1 - smooth(clamp((strike.time - 0.07) / 0.16, 0, 1)) : 0;
+          computer.keySpot(typingNow ? strike.id : i ? "J" : "F", tmp, 0.045 + 0.045 * (1 - hit));
+          tmp.x -= 0.19; // from the fingertips back to the hand; the keyboard faces west
+          keys[i].lerp(tmp, near > 0.02 ? 1 - Math.exp(-dt * 30) : 1);
+          spot.lerp(keys[i], smooth(near));
+          touching = false;
+        }
+        hand.pos.copy(spot);
+        for (let f = 0; f < 3; f++) hand.curls[f] = curl;
+        mine.pos = { x: spot.x, y: spot.y, z: spot.z };
+        mine.init = true; mine.touching = touching;
+      });
+    },
+    // Puts the camera at the eyes, or in front of the computer screen.
+    view(camera, eyes, yaw, dt) {
+      near = clamp(near + (mode === "computer" ? dt : -dt) / AT_COMPUTER.TIME, 0, 1);
+      camera.position.copy(eyes);
+      camera.quaternion.setFromEuler(euler.set(pitch, yaw, 0));
+      let fov = settings.fov;
+      if (near > 0) {
+        const k = smooth(near);
+        tmp.set(...SCREEN.pos); eye.set(tmp.x - AT_COMPUTER.BACK, tmp.y + AT_COMPUTER.UP, tmp.z);
+        tmp.y -= 0.07; // look a little below the middle, so the keys and hands show too
+        eyeTurn.setFromRotationMatrix(matrix.lookAt(eye, tmp, UP));
+        camera.position.lerp(eye, k); camera.quaternion.slerp(eyeTurn, k);
+        fov += (AT_COMPUTER.FOV - fov) * k;
+      }
+      if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    }
+  };
+}
+const turn2 = new THREE.Quaternion(), matrix = new THREE.Matrix4(), keys = [V(), V()];

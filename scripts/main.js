@@ -1,10 +1,11 @@
-// The home page: Play and Spectate (computers only).
+// The home page. On a computer: Play (mouse and keyboard), Play in VR when a headset is connected, and Spectate.
+// In a headset's own browser: Play, which starts VR.
 import { createGame, isVRSupported } from "./game.js";
 import { settings } from "./settings.js";
 
 const menu = document.getElementById("menu");
 const play = document.getElementById("play");
-const spectate = document.getElementById("spectate");
+const vr = document.getElementById("vr");
 const note = document.getElementById("note");
 
 // A headset's browser can pretend to be a desktop one, so look for its name as well as for a real mouse.
@@ -15,28 +16,39 @@ function isComputer() {
   return matchMedia("(any-hover: hover) and (any-pointer: fine)").matches;
 }
 const computer = isComputer();
-spectate.hidden = !computer;
+document.getElementById("spectate").hidden = document.getElementById("pc-keys").hidden = !computer;
 
 function say(words, loud = false) {
   note.textContent = words;
   note.classList.toggle("loud", loud);
   note.hidden = !words;
 }
-const NO_VR = computer
-  ? "Playing needs a VR headset. On a computer, you can look around with Spectate."
-  : "Playing needs a VR headset. Open this page in the Meta Quest Browser and press Play.";
+const NO_VR = "Playing needs a VR headset or a computer. Open this page in the Meta Quest Browser or on a PC, and press Play.";
 
 let game;
 const vrReady = isVRSupported();
-vrReady.then((ok) => { if (!ok) say(NO_VR); });
+vrReady.then((ok) => { if (!computer && !ok) say(NO_VR); });
 
-play.onclick = async () => {
-  play.disabled = true;
+const busy = (on) => { play.disabled = vr.disabled = on; };
+
+// The microphone is for voice chat and the monkey's mouth. You can play without it.
+async function playPC() {
+  busy(true);
+  try {
+    if (await game.micNeedsPrompt()) say("Your browser is asking about the microphone. Allow it to talk to friends, or block it to play without.", true);
+    await game.enableMic();
+    say("");
+    game.enterPC();
+  } finally {
+    busy(false);
+  }
+}
+async function playVR() {
+  busy(true);
   const supported = await vrReady;
   try {
     if (!supported) throw new Error("no-webxr");
-    // The microphone is for voice chat and the monkey's mouth. If the browser has to ask
-    // first, entering VR may need a second press once you have answered.
+    // If the browser has to ask about the microphone first, entering VR may need a second press once you have answered.
     const asked = await game.micNeedsPrompt();
     await game.enableMic();
     try {
@@ -44,14 +56,16 @@ play.onclick = async () => {
       say("");
     } catch (error) {
       if (!asked) throw error;
-      say("Press Play once more to go in.", true);
+      say(`Press ${computer ? "Play in VR" : "Play"} once more to go in.`, true);
     }
   } catch {
-    say(supported ? "VR did not start. Press Play to try again." : NO_VR, true);
+    say(supported || computer ? `VR did not start. Press ${computer ? "Play in VR" : "Play"} to try again.` : NO_VR, true);
   } finally {
-    play.disabled = false;
+    busy(false);
   }
-};
+}
+play.onclick = computer ? playPC : playVR;
+vr.onclick = playVR;
 
 try {
   game = await createGame(document.getElementById("game"), {
@@ -60,6 +74,7 @@ try {
   });
   play.disabled = false;
   play.textContent = "Play";
+  vr.hidden = !(computer && await vrReady);
 } catch (error) {
   console.error(error);
   play.textContent = "Can't load";

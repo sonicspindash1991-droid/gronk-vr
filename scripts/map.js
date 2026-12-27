@@ -25,6 +25,8 @@ export const SPAWN = { x: 8.05, y: 0, z: 7.4, yaw: -Math.PI / 2 };
 export const MIRROR = { x: -19.7, z: 0.05, width: 2.6, height: 2.3, facing: 1 };
 // Where the keys of the computer are. The desk itself is under "Den" further down.
 export const KEYBOARD = { pos: [8.93, 0.405, 7.45], yaw: -Math.PI / 2, tilt: 0.17 };
+// The middle of its screen, which faces west. PC players look at it from close by (desktop.js).
+export const SCREEN = { pos: [9.475, 0.673, 7.25] };
 
 // ================= Rooms =================
 const WARM = [0.29, 0.22, 0.148], DIM = [0.185, 0.17, 0.15], GREY = [0.195, 0.205, 0.215], COOL = [0.2, 0.232, 0.272];
