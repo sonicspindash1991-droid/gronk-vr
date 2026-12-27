@@ -19,11 +19,11 @@
   - The computer (pages, keys): scripts/computer.js; the choices it saves: scripts/settings.js
   - Voice chat: scripts/voice.js
   - Online rooms: scripts/net.js; room size and send rate: scripts/netconfig.js; the rules: scripts/netcode.js
-  - SANDBOX: its map is in scripts/map.js; grabbing and throwing: GRAB in scripts/pvp.js; the red buttons: scripts/buttons.js
+  - SANDBOX: its map is in scripts/map.js; grabbing and throwing: GRAB in scripts/pvp.js; punching: PUNCH there too; the red buttons: scripts/buttons.js
   - How much higher and lower voices get: HIGHER and LOWER in scripts/game.js; how that works: scripts/pitch.js
   - Rictus the monster: scripts/rictus_brain.js (how he hunts; the numbers to tune are at the top), scripts/rictus.js (his
     animations and sounds), scripts/nav.js (finding his way). His model is Rictus.fbx; his sounds are made by tools/make_monster_sounds.py
-  - Blood splashes and puddles: scripts/blood.js
+  - Blood splashes and puddles: scripts/blood.js; dents and wounds on a gronk that was punched: scripts/damage.js
   - Prop models: models/ (made by tools/make_models.py; the game does not need tools/)
   - Movement feel in VR and body collision: TUNING in scripts/locomotion.js
   - Playing on a PC: movement feel is WALK in scripts/walk.js; keys, mouse, hands and view: scripts/desktop.js
@@ -103,6 +103,7 @@
     <dt><kbd>1</kbd></dt><dd>Wave</dd>
     <dt><kbd>E</kbd></dt><dd>Use the computer and buttons</dd>
     <dt>Click or <kbd>F</kbd></dt><dd>As Rictus: grab a gronk, then throw it</dd>
+    <dt>Right-click or <kbd>Q</kbd></dt><dd>As Rictus: punch</dd>
     <dt><kbd>Esc</kbd></dt><dd>Let go of the mouse</dd>
   </dl>
 </div>
