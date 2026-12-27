@@ -1,4 +1,4 @@
-// Blood: a splash that lands around the spot and runs together into a puddle. Not tied to Rictus, so anything deadly can use it.
+﻿// Blood: a splash that lands around the spot and runs together into a puddle. Not tied to Rictus, so anything deadly can use it.
 import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
 import { TUNING } from "./locomotion.js";
@@ -13,7 +13,7 @@ const CORNERS = 48;
 
 // nav: see nav.js. It knows how high the floor is, so puddles lie flat on ramps too.
 export function createBlood(scene, nav) {
-  const drop = new THREE.SphereGeometry(1, 8, 6), list = [];
+  const drop = new THREE.SphereGeometry(1, 8, 6), list = [], marks = [];
   const wet = () => new THREE.MeshPhongMaterial({ color: "#6e0508", specular: "#8a6a6a", shininess: 90, transparent: true });
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), v = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   const ease = (t) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
@@ -53,8 +53,32 @@ export function createBlood(scene, nav) {
     return g;
   }
 
+  // The mark somebody leaves on a wall: a blot with drips running down from it.
+  function blot() {
+    const waves = [3, 5, 8].map((n) => [n, Math.random() * 6.28, 0.3 / Math.sqrt(n)]), shape = new THREE.Shape(), drips = [];
+    const steps = 44, drip = new Set([31, 33, 35].map((i) => i + Math.floor(Math.random() * 2)));
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2, r = 0.23 * (1 + waves.reduce((sum, [n, shift, size]) => sum + Math.sin(a * n + shift) * size, 0)) + (drip.has(i % steps) ? 0.16 + Math.random() * 0.3 : 0);
+      i ? shape.lineTo(Math.cos(a) * r, Math.sin(a) * r) : shape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    for (let i = 0; i < 9; i++) { const a = Math.random() * 6.28, r = 0.35 + Math.random() * 0.3, s = 0.012 + Math.random() * 0.03; const dot = new THREE.Shape(); dot.absellipse(Math.cos(a) * r, Math.sin(a) * r, s, s * (1 + Math.random()), 0, 6.283); drips.push(dot); }
+    return new THREE.ShapeGeometry([shape, ...drips], 6);
+  }
+
   return {
     list,
+    // at: a spot in front of the wall, normal: which way the wall faces.
+    wall(at, normal) {
+      const mark = new THREE.Mesh(blot(), wet());
+      Object.assign(mark.material, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false, side: THREE.DoubleSide });
+      mark.rotation.y = Math.atan2(normal.x, normal.z);
+      mark.name = "blood-wall";
+      const hit = nav.hit({ x: at.x, y: at.y, z: at.z }, { x: at.x - normal.x, y: at.y, z: at.z - normal.z }, MAP_BOXES), far = hit ? hit.t - 0.012 : 0.19;
+      mark.position.set(at.x - normal.x * far, at.y, at.z - normal.z * far);
+      scene.add(mark);
+      marks.push({ mark, age: 0 });
+      if (marks.length > MOST) { const old = marks.shift(); scene.remove(old.mark); old.mark.geometry.dispose(); old.mark.material.dispose(); }
+    },
     // at: { x, y, z }, where the blood comes out. ground: height of the floor below it.
     splash(at, ground = nav.floor(at.x, at.y - 0.5, at.z, 3)) {
       if (ground === null) return;
@@ -80,6 +104,12 @@ export function createBlood(scene, nav) {
       list.push({ at: { ...at, x: at.x, y: at.y, z: at.z }, group, pool, drops, pieces, age: 0, resting: false });
     },
     update(dt) {
+      for (const m of [...marks]) {
+        m.age += dt;
+        const left = STAYS + FADE - m.age;
+        m.mark.material.opacity = 0.96 * Math.min(1, Math.max(0, left) / FADE);
+        if (left <= 0) { marks.splice(marks.indexOf(m), 1); scene.remove(m.mark); m.mark.geometry.dispose(); m.mark.material.dispose(); }
+      }
       for (const splash of [...list]) {
         splash.age += dt;
         const { age, at, pool, drops, pieces } = splash, left = STAYS + FADE - age;

@@ -4,12 +4,14 @@
 import * as THREE from "three";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
-import { BLOCKS, GATES, LEVEL, LIGHTS, MIRROR, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SIGNS, VIEWS, WALKWAYS } from "./map.js";
+import { BLOCKS, GATES, LEVEL, LIGHTS, MIRROR, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SIGNS, STATUES, VIEWS, WALKWAYS } from "./map.js";
 import { LightBaker, tone } from "./level.js";
 import { dotTexture, labelTexture, picture } from "./signs.js";
 import { buildKeys, screenTexture } from "./computer.js";
 import { buildGlass } from "./glass.js";
 import { buildStatue } from "./statue.js";
+import { buildButtons } from "./buttons.js";
+import { FUR, RICTUS_SIZE } from "./rictus.js";
 import { retry } from "./retry.js";
 import assets from "./assets.js";
 
@@ -35,7 +37,7 @@ const TEXTURED = {
 const PLAIN = { black: "#17181b", gold: "#a8793f" };
 const GLOWING = {
   light: "#ffffff", light_warm: "#fff0d6", lamp: "#ffe6b8", red_light: "#ff3b2e", green_light: "#36d957", amber_light: "#ffab2e",
-  glow_blue: "#4aa0ff", glow_green: "#a4ff3a", glow_red: "#ff4d42", glow_orange: "#ffa838"
+  glow_blue: "#4aa0ff", glow_green: "#a4ff3a", glow_red: "#ff4d42", glow_orange: "#ffa838", glow_violet: "#5b3dff"
 };
 
 function makeMaterials() {
@@ -356,21 +358,6 @@ function buildSigns(scene) {
     scene.add(mesh);
   }
 }
-// The red PLAY button on the black panel of a podium. Only for show: nothing happens yet when it is pressed.
-function playButton() {
-  const w = 0.236, h = 0.118, r = 0.022, x = w / 2, y = h / 2, shape = new THREE.Shape();
-  shape.moveTo(r - x, -y); shape.lineTo(x - r, -y); shape.quadraticCurveTo(x, -y, x, r - y); shape.lineTo(x, y - r); shape.quadraticCurveTo(x, y, x - r, y);
-  shape.lineTo(r - x, y); shape.quadraticCurveTo(-x, y, -x, y - r); shape.lineTo(-x, r - y); shape.quadraticCurveTo(-x, -y, r - x, -y);
-  const body = new THREE.ExtrudeGeometry(shape, { depth: 0.022, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelOffset: -0.006, bevelSegments: 2, curveSegments: 5 });
-  const button = new THREE.Mesh(body, [new THREE.MeshBasicMaterial({ color: "#e0231b", fog: false }), new THREE.MeshBasicMaterial({ color: "#8a120e", fog: false })]);
-  const map = labelTexture("PLAY"), high = 0.09;
-  const words = new THREE.Mesh(new THREE.PlaneGeometry((high * map.image.width) / map.image.height, high), new THREE.MeshBasicMaterial({ map, alphaTest: 0.5, fog: false }));
-  words.position.z = 0.0295;
-  button.add(words);
-  button.name = "play-button";
-  button.position.set(0, -0.35, 1.137); // on the panel in podium.obj
-  return button;
-}
 function buildPodiums(scene, materials, monkey, lit) {
   const dots = dotTexture();
   dots.repeat.set(52, 1);
@@ -387,7 +374,6 @@ function buildPodiums(scene, materials, monkey, lit) {
     label.name = `podium-label-${text}`;
     group.add(hologram, label);
     if (mode) {
-      group.add(playButton());
       const place = new THREE.Matrix4().compose(new THREE.Vector3(x, y + mode.float, z), new THREE.Quaternion().setFromAxisAngle(UP, yaw + Math.PI), new THREE.Vector3().setScalar(mode.size));
       scene.add(...buildStatue(monkey, mode.statue, place, lit));
     }
@@ -395,11 +381,11 @@ function buildPodiums(scene, materials, monkey, lit) {
   }
 }
 
-// monkey: the gronk model from loadMonkey(), or the promise of it. The statues are made from it.
-export async function buildWorld(scene, monkey) {
+// monkey: the gronk model from loadMonkey(), rictus: his model from loadRictus(), or promises of them. The statues are made from them.
+export async function buildWorld(scene, monkey, rictus) {
   applyAtmosphere(scene);
   const { materials, ready } = makeMaterials();
-  const [models, gronk] = await Promise.all([loadModels(), monkey, ready]);
+  const [models, gronk, monster] = await Promise.all([loadModels(), monkey, rictus, ready]);
 
   const baker = new LightBaker(ROOMS, LIGHTS);
   for (const { x, zHigh, yHigh, zLow, yLow } of RAMPS)
@@ -433,6 +419,11 @@ export async function buildWorld(scene, monkey) {
   batches.build(scene);
   const glass = buildGlass(scene, materials.get("glass"));
   buildPodiums(scene, materials, gronk, (g) => batches.lit(g));
+  for (const { who, x, y, z, yaw, size, color, lean } of STATUES) {
+    const place = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(UP, yaw + Math.PI), new THREE.Vector3().setScalar(size));
+    scene.add(...(who === "rictus" ? buildStatue(monster, FUR, place, (g) => batches.lit(g), { lean, size: RICTUS_SIZE }) : buildStatue(gronk, color, place, (g) => batches.lit(g), { lean })));
+  }
+  const buttonMeshes = buildButtons(scene);
   buildSigns(scene);
   const keys = buildKeys(scene, (g) => batches.lit(g), materials.get("keycap"));
 
@@ -483,7 +474,7 @@ export async function buildWorld(scene, monkey) {
     sky.groundColor.lerp(wantGround.setRGB(...above.map((v, i) => tone(v * 0.45 + below[i] * 0.4))), blend);
     key.color.copy(sky.color);
   }
-  return { mirror: buildMirror(scene, materials), gateMeshes, glass, keys, sees, update };
+  return { mirror: buildMirror(scene, materials), gateMeshes, buttonMeshes, glass, keys, sees, update };
 }
 
 // ---- Mirror ----

@@ -30,7 +30,9 @@ function createPlayer(spawn) {
     hands: [hand(), hand()],
     history: [],
     wasTouching: false,
-    grounded: false
+    grounded: false,
+    size: 1,   // how big the body is: 1 = a gronk, more for Rictus (rictus.js)
+    fast: 1    // how fast it runs on a PC. In VR a bigger body has longer arms, which makes it faster by itself
   };
 }
 function closestOnBox(p, b) {
@@ -126,12 +128,12 @@ function sweep(from, to, r, boxes) {
   }
   return { pos: to, hit: false };
 }
-function clampArm(hand, head) {
+function clampArm(hand, head, longest) {
   const d = sub(hand, head);
   const dist = len(d);
-  if (dist <= TUNING.MAX_ARM_LENGTH)
+  if (dist <= longest)
     return hand;
-  return add(head, scale(d, TUNING.MAX_ARM_LENGTH / dist));
+  return add(head, scale(d, longest / dist));
 }
 function average(list) {
   if (list.length === 0)
@@ -159,7 +161,7 @@ function resetHands(state) {
 }
 function stepPlayer(state, input, boxes, rawDt, spawn) {
   const dt = Math.min(Math.max(rawDt, 0.0001), 0.05);
-  const start = state.pos;
+  const start = state.pos, size = state.size ?? 1;
   state.vel.y -= TUNING.GRAVITY * dt;
   const tentative = add(start, scale(state.vel, dt));
   let offset = v();
@@ -172,8 +174,8 @@ function stepPlayer(state, input, boxes, rawDt, spawn) {
       hand.touching = false;
       continue;
     }
-    const target = add(tentative, clampArm(local, input.head));
-    if (!hand.init || len(sub(target, hand.pos)) > TUNING.HAND_TELEPORT) {
+    const target = add(tentative, clampArm(local, input.head, TUNING.MAX_ARM_LENGTH * size));
+    if (!hand.init || len(sub(target, hand.pos)) > TUNING.HAND_TELEPORT * size) {
       hand.pos = depenetrate(target, TUNING.HAND_RADIUS, boxes).pos;
       hand.init = true;
       hand.touching = false;
@@ -190,8 +192,8 @@ function stepPlayer(state, input, boxes, rawDt, spawn) {
   let next = hits > 0 ? add(tentative, scale(offset, 1 / hits)) : tentative;
   state.grounded = false;
   const spheres = [
-    [input.head, TUNING.HEAD_RADIUS],
-    [sub(input.head, v(0, TUNING.TORSO_DROP, 0)), TUNING.TORSO_RADIUS]
+    [input.head, TUNING.HEAD_RADIUS * size],
+    [sub(input.head, v(0, TUNING.TORSO_DROP * size, 0)), TUNING.TORSO_RADIUS * size]
   ];
   for (const [local, radius] of spheres) {
     const centre = add(next, local);

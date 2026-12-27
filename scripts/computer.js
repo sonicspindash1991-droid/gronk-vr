@@ -1,7 +1,7 @@
 // The spawn computer: the picture on its screen, its keys, and what each key does.
 // Up/down pick a page, ENTER picks the next line, left/right change it. Choices are kept by settings.js.
 import * as THREE from "three";
-import { KEYBOARD } from "./map.js";
+import { PLACES } from "./map.js";
 import { change, resetSettings, settings, step } from "./settings.js";
 
 const VERSION = "GRONK V2";
@@ -56,9 +56,10 @@ key("ENTER", "ENTER", 0.172, 2, 0.166);
 key("UP", UP, 0.42, 2); key("LEFT", LEFT, 0.332, 3); key("DOWN", DOWN, 0.42, 3); key("RIGHT", RIGHT, 0.508, 3);
 [1, 2, 3].forEach((n) => key(`OPTION${n}`, `OPTION ${n}`, 0.652, n - 1, 0.19));
 
-const place = new THREE.Matrix4().compose(new THREE.Vector3(...KEYBOARD.pos),
-  new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), KEYBOARD.yaw).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), KEYBOARD.tilt)), new THREE.Vector3(1, 1, 1));
-const unplace = place.clone().invert();
+const placed = ({ pos, yaw, tilt }) => new THREE.Matrix4().compose(new THREE.Vector3(...pos),
+  new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), tilt)), new THREE.Vector3(1, 1, 1));
+// The computers on the different maps are one and the same: whatever you do on one shows on all of them.
+const boards = Object.fromEntries(Object.entries(PLACES).map(([name, { keyboard }]) => { const m = placed(keyboard); return [name, { place: m, unplace: m.clone().invert() }]; }));
 
 // All keycaps are one mesh and all their labels another; a pressed key moves its own corners.
 export function buildKeys(scene, lit, capMaterial) {
@@ -85,7 +86,7 @@ export function buildKeys(scene, lit, capMaterial) {
     const u0 = (cx + (CELL[0] * (1 - part)) / 2) / atlas.width, u1 = u0 + (CELL[0] * part) / atlas.width, v1 = 1 - cy / atlas.height, v0 = v1 - CELL[1] / atlas.height;
     quad(labels.uv, [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
   });
-  const geometry = ({ position, normal, uv }) => {
+  const geometry = ({ position, normal, uv }, place) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
     if (normal) g.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
@@ -95,15 +96,17 @@ export function buildKeys(scene, lit, capMaterial) {
   const map = new THREE.CanvasTexture(atlas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
-  const capMesh = new THREE.Mesh(lit(geometry(caps)), capMaterial);
-  const labelMesh = new THREE.Mesh(geometry(labels), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
-  capMesh.name = "computer-keys"; labelMesh.name = "computer-key-labels";
-  scene.add(capMesh, labelMesh);
-  const down = new THREE.Vector3(0, -1, 0).transformDirection(place);
-  const parts = [[capMesh, 30], [labelMesh, 6]].map(([mesh, count]) => ({ attribute: mesh.geometry.getAttribute("position"), rest: mesh.geometry.getAttribute("position").array.slice(), count }));
+  const labelMaterial = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false });
+  const parts = Object.values(boards).flatMap(({ place }) => {
+    const capMesh = new THREE.Mesh(lit(geometry(caps, place)), capMaterial), labelMesh = new THREE.Mesh(geometry(labels, place), labelMaterial);
+    capMesh.name = "computer-keys"; labelMesh.name = "computer-key-labels";
+    scene.add(capMesh, labelMesh);
+    const down = new THREE.Vector3(0, -1, 0).transformDirection(place);
+    return [[capMesh, 30], [labelMesh, 6]].map(([mesh, count]) => ({ attribute: mesh.geometry.getAttribute("position"), rest: mesh.geometry.getAttribute("position").array.slice(), count, down }));
+  });
   // depth: how far key i is pushed in, in metres
   return (i, depth) => {
-    for (const { attribute, rest, count } of parts) {
+    for (const { attribute, rest, count, down } of parts) {
       for (let k = i * count; k < (i + 1) * count; k++)
         attribute.setXYZ(k, rest[k * 3] + down.x * depth, rest[k * 3 + 1] + down.y * depth, rest[k * 3 + 2] + down.z * depth);
       attribute.needsUpdate = true;
@@ -142,6 +145,7 @@ export function createComputer(setKey, events = {}) {
   let page = 0, row = 0, message = "", cursor = true, clock = 0, color = "#ffffff";
   let net = { room: null, state: "SOLO", players: 1 }; // from net.js; stays SOLO where there is no online play (test.html)
   const NET_WORDS = { JOINING: "JOINING...", ONLINE: "YOU ARE IN!", FULL: "THAT ROOM IS FULL", ERROR: "CAN'T CONNECT. TRY AGAIN" };
+  let here = "main"; // the map the player is on
   const depth = KEYS.map(() => 0), typed = KEYS.map(() => 0), held = [null, null], ready = [false, false], local = new THREE.Vector3();
   const digits = () => [1, 3, 5].map((i) => Math.round((parseInt(color.slice(i, i + 2), 16) / 255) * 9));
 
@@ -245,7 +249,7 @@ export function createComputer(setKey, events = {}) {
   // Where a key is in the world; up = how far above it.
   function keySpot(id, target, up = 0) {
     const k = KEYS.find((key) => key.id === id);
-    return target.set(k.x, TOP + up, k.z).applyMatrix4(place);
+    return target.set(k.x, TOP + up, k.z).applyMatrix4(boards[here].place);
   }
   function setPC(on) { SETTINGS_ROWS = [...(on ? PC_ROWS : VR_ROWS), ...BOTH_ROWS]; row = 0; refresh(); }
   // tips: the two fingertips in world space (null when a hand is not tracked).
@@ -253,7 +257,7 @@ export function createComputer(setKey, events = {}) {
     tips.forEach((tip, hand) => {
       held[hand] = null;
       if (!tip) { ready[hand] = false; return; }
-      local.copy(tip).applyMatrix4(unplace);
+      local.copy(tip).applyMatrix4(boards[here].unplace);
       if (Math.abs(local.x) > 0.85 || Math.abs(local.z) > 0.3 || local.y > TOP + 0.018) { ready[hand] = true; return; } // lifted: may press again
       if (local.y > TOP + 0.004 || local.y < -0.09) return;
       const i = KEYS.findIndex((k) => Math.abs(local.x - k.x) < k.w / 2 + 0.004 && Math.abs(local.z - k.z) < k.d / 2 + 0.004);
@@ -274,7 +278,7 @@ export function createComputer(setKey, events = {}) {
     clock += dt;
     if (clock > 0.55) { clock = 0; if (PAGES[page] === "CODE") { cursor = !cursor; refresh(); } }
   }
-  return { update, press, refresh, tap, keySpot, setPC, setColor(hex) { color = hex; refresh(); },
+  return { update, press, refresh, tap, keySpot, setPC, keySide: (id) => (KEYS.find((k) => k.id === id).x < -0.12 ? 0 : 1), setPlace(name) { here = name; }, get desk() { return PLACES[here]; }, setColor(hex) { color = hex; refresh(); },
     // Called by the game whenever the room changes: { room, state, players }.
     setNet(status) { net = status; message = ""; refresh(); }, get page() { return PAGES[page]; } };
 }

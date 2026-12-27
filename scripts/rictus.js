@@ -3,6 +3,7 @@
 // model: that way his hands really land on ramps and floors, and he holds the actual gronk he caught.
 import * as THREE from "three";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { prepareModel } from "./monkey.js";
 import { createNav } from "./nav.js";
 import { createBlood } from "./blood.js";
@@ -12,7 +13,10 @@ import { retry } from "./retry.js";
 import assets from "./assets.js";
 
 const SCALE = 1.3;            // the same as the players', so he keeps the size he was modelled at
-const FUR = "#4e4e4e";
+export const FUR = "#4e4e4e";
+// Players who are Rictus wear the same model on the player skeleton (monkey.js), a bit smaller so he still fits through the map.
+export const BIG = 1.25;                       // how much bigger than a gronk player: the body, the arms, and the height of the eyes
+export const RICTUS_SIZE = SCALE * 0.01 * 0.785; // his file is in centimetres; 0.785 puts his eyes at 1.25 times the height of a gronk's
 const UPPER = 0.36 * SCALE, LOWER = 0.38 * SCALE; // arm bones: shoulder to elbow, elbow to wrist
 const PALM = 0.075;           // height of the wrist when the hand is flat on the floor
 const FINGERS = [[0.75, 0.9, 0.7], [0.75, 0.9, 0.7], [0.35, 0.5, 0.4]]; // full curl of each joint: index, pinkie, thumb (radians)
@@ -152,7 +156,6 @@ class Rig {
       this.meshes.push(node);
       const index = node.morphTargetDictionary?.MouthOpen;
       if (index !== undefined) this.mouths.push([node, index]);
-      for (const m of [node.material].flat()) { m.side = THREE.DoubleSide; m.color.set(m.name === "Fur_ChangeColor" ? FUR : "#ffffff"); m.specular?.set("#0c0c0c"); } // fur and skin, not plastic
     });
     const get = (name) => { const b = this.bones.get(name); if (!b) throw new Error(`Rictus has no bone called ${name}`); return b; };
     this.spine = get("spine"); this.head = get("head");
@@ -261,23 +264,31 @@ export function setEars(context, position, quaternion) {
   ears.upX.value = up.x; ears.upY.value = up.y; ears.upZ.value = up.z;
 }
 
-// ================= Everything together =================
-// gateOpen(i): is gate i open? context(): see createSounds. onCatch(id): he has just grabbed somebody.
-export async function createRictus(scene, { gateOpen, context, onCatch = () => {}, onState = () => {} }) {
+export async function loadRictus() {
   const manager = new THREE.LoadingManager(), textures = new Promise((done) => { manager.onLoad = manager.onError = done; });
   const model = prepareModel(await retry(() => new FBXLoader(manager).loadAsync(assets["Rictus.fbx"])));
   await textures; // they are inside the model file
-  const rig = new Rig(model), sounds = createSounds(context), nav = createNav(RICTUS.HOME, isSafe), blood = createBlood(scene, nav);
+  model.traverse((node) => { if (node.isMesh) for (const m of [node.material].flat()) { m.side = THREE.DoubleSide; m.color.set(m.name === "Fur_ChangeColor" ? FUR : "#ffffff"); m.specular?.set("#0c0c0c"); } }); // fur and skin, not plastic
+  return model;
+}
+
+// ================= Everything together =================
+// gateOpen(i): is gate i open? context(): see createSounds. onCatch(id): he has just grabbed somebody.
+// model: what loadRictus() returned, or the promise of it.
+export async function createRictus(scene, { model, gateOpen, context, onCatch = () => {}, onState = () => {} }) {
+  const rig = new Rig(clone(await model)), sounds = createSounds(context), nav = createNav(RICTUS.HOME, isSafe), blood = createBlood(scene, nav);
   scene.add(rig.group);
 
   const pose = new Float32Array(SIZE), target = new Float32Array(SIZE), before = new Float32Array(SIZE);
   const from = new THREE.Vector3(), caught = new THREE.Vector3(), mouth = new THREE.Vector3();
+  let heard = true;
+  const say = (name, at, how) => { if (heard) void sounds.play(name, at, how); };
   let clock = 0, mix = 1, mixTime = 0.25, cycle = 0, look = 0, tip = 0, moving = false, prey = null, bitten = false, waiting = false;
   const brain = createBrain(nav, { gateOpen, onState(self) {
     before.set(pose); mix = 0;
     mixTime = { notice: 0.08, kill: 0.1, run: 0.18 }[self.state] ?? 0.3;
     moving = false; bitten = false; waiting = self.state === "kill";
-    if (self.state === "notice") void sounds.play("rictus_sound.wav", mouthAt());
+    if (self.state === "notice") say("rictus_sound.wav", mouthAt());
     onState(self);
   } });
   const { self } = brain;
@@ -295,7 +306,7 @@ export async function createRictus(scene, { gateOpen, context, onCatch = () => {
     cycle += stride / (running ? RUN_STRIDE : WALK_STRIDE);
     if (goes) for (const i of [0, 1]) { // a hand comes down each time its own part of the cycle starts again
       const late = i * (running ? RUN_LATE : WALK_LATE);
-      if (Math.floor(cycle + late) > Math.floor(was + late)) void sounds.play("rictus_step.wav", { x: self.x, y: self.y + 0.1, z: self.z }, { loud: running ? STEP.RUN : STEP.WALK, pitch: STEP.PITCH[i] });
+      if (Math.floor(cycle + late) > Math.floor(was + late)) say("rictus_step.wav", { x: self.x, y: self.y + 0.1, z: self.z }, { loud: running ? STEP.RUN : STEP.WALK, pitch: STEP.PITCH[i] });
     }
     if (goes) running ? run(o, cycle, clock) : walk(o, cycle, clock);
     else { idle(o, running ? clock * 1.6 : clock); if (running) { o[9] = 0.45 + 0.25 * sin(clock * 9); o[7] *= 0.3; } } // run, but standing: you are out of reach
@@ -309,8 +320,9 @@ export async function createRictus(scene, { gateOpen, context, onCatch = () => {
     get victim() { return self.state === "kill" ? { id: self.target, time: self.time, eaten: self.time >= KILL.BITE } : null; },
     // Where the eyes of the gronk he caught are, t seconds after he grabbed it.
     held: (t, out = caught) => toWorld(heldAt(t, from, out)),
-    // gronks: [{ id, x, y, z }], every head he can hunt. lead: does this page do the thinking (see rictus_brain.js)? visible: draw him?
-    update(dt, gronks, lead = true, visible = true) {
+    // gronks: [{ id, x, y, z }], every head he can hunt. lead: does this page do the thinking (see rictus_brain.js)? visible: draw him? audible: is the listener on his map?
+    update(dt, gronks, lead = true, visible = true, audible = true) {
+      heard = audible;
       clock += dt;
       sounds.warm();
       if (lead) brain.update(dt, gronks); else brain.follow(dt);
@@ -323,7 +335,7 @@ export async function createRictus(scene, { gateOpen, context, onCatch = () => {
       }
       if (self.state === "kill" && !bitten && self.time >= KILL.BITE) {
         bitten = true;
-        void sounds.play(`basic_kill_${self.variant + 1}.wav`, mouthAt());
+        say(`basic_kill_${self.variant + 1}.wav`, mouthAt());
         blood.splash(toWorld(new THREE.Vector3(0, 0.75, 0.5)), nav.floor(self.x + sin(self.yaw) * 0.5, self.y, self.z + cos(self.yaw) * 0.5) ?? self.y);
       }
       blood.update(dt);

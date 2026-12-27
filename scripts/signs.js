@@ -72,6 +72,10 @@ const PICTURES = {
     ctx.strokeStyle = "#17150f"; ctx.lineWidth = 3; ctx.strokeRect(4.5, 4.5, w - 9, h - 9);
     text("CLOSED", w / 2, 28, 32, "#17150f"); text("SHOP OPENS LATER", w / 2, 54, 13, "#17150f");
   }),
+  wip: () => pixels(170, 72, "#e8b51f", (ctx, text, w, h) => {
+    ctx.strokeStyle = "#17150f"; ctx.lineWidth = 3; ctx.strokeRect(4.5, 4.5, w - 9, h - 9);
+    text("WIP", w / 2, 28, 34, "#17150f"); text("OPENS LATER", w / 2, 54, 13, "#17150f");
+  }),
   lower: () => pixels(170, 42, "#101113", (ctx, text, w, h) => { dottedFrame(ctx, w, h); text("LOWER LEVEL", w / 2, h / 2 + 1, 20); })
 };
 const cache = new Map();

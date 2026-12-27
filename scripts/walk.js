@@ -23,18 +23,22 @@ export const WALK = {
   STEP: 0.24         // ledges up to this high are walked over without jumping
 };
 const FLOOR = 0.6;   // how flat something must be to stand on it (1 = level, 0 = a wall)
-const BALLS = [[WALK.EYES, TUNING.HEAD_RADIUS], [WALK.EYES - TUNING.TORSO_DROP, TUNING.TORSO_RADIUS]]; // head and body: [height, radius]
-const FEET = BALLS[1];
+// The two balls a body bumps into things with, for its size: head and chest, each [height, radius].
+const bodies = new Map();
+export function bodyOf(size) {
+  if (!bodies.has(size)) bodies.set(size, [[WALK.EYES * size, TUNING.HEAD_RADIUS * size], [(WALK.EYES - TUNING.TORSO_DROP) * size, TUNING.TORSO_RADIUS * size]]);
+  return bodies.get(size);
+}
 
 export const createWalk = () => ({ climbs: 0, rest: 0, early: 0, late: 0, numb: 0, normal: { x: 0, y: 1, z: 0 } });
 
 const ball = (pos, [height]) => ({ x: pos.x, y: pos.y + height, z: pos.z });
-const blocked = (pos, boxes) => BALLS.some((b) => overlaps(ball(pos, b), b[1], boxes));
+const blocked = (pos, boxes, balls) => balls.some((b) => overlaps(ball(pos, b), b[1], boxes));
 
 // Push the body out of anything it is in.
-function settle(pos, boxes) {
+export function settle(pos, boxes, balls) {
   const normals = [];
-  for (const b of BALLS) {
+  for (const b of balls) {
     const before = ball(pos, b), out = depenetrate(before, b[1], boxes);
     pos = { x: pos.x + out.pos.x - before.x, y: pos.y + out.pos.y - before.y, z: pos.z + out.pos.z - before.z };
     normals.push(...out.normals);
@@ -42,7 +46,8 @@ function settle(pos, boxes) {
   return { pos, normals };
 }
 // The floor at most `down` below: { y, normal }, or null.
-function floorBelow(pos, down, boxes) {
+function floorBelow(pos, down, boxes, balls) {
+  const FEET = balls[1];
   const from = ball(pos, FEET), hit = sweep(from, { x: from.x, y: from.y - down, z: from.z }, FEET[1], boxes);
   if (!hit.hit) return null;
   let normal = null;
@@ -50,9 +55,9 @@ function floorBelow(pos, down, boxes) {
   return normal && { y: hit.pos.y - FEET[0], normal };
 }
 // The nearest wall the body is up against: { n: away from the wall, at: the spot on it }, or null.
-export function wallBeside(pos, boxes) {
+export function wallBeside(pos, boxes, balls = bodyOf(1)) {
   let best = null, near = Infinity;
-  for (const b of BALLS) {
+  for (const b of balls) {
     const p = ball(pos, b);
     for (const box of boxes) {
       const at = closestOnBox(p, box), dx = p.x - at.x, dy = p.y - at.y, dz = p.z - at.z, far = Math.hypot(dx, dy, dz), flat = Math.hypot(dx, dz);
@@ -63,10 +68,10 @@ export function wallBeside(pos, boxes) {
   return best;
 }
 // Walk over a small ledge. Returns the new position, or null.
-function stepUp(from, dir, want, boxes) {
+function stepUp(from, dir, want, boxes, balls) {
   const reach = Math.max(want, 0.07), up = { x: from.x, y: from.y + WALK.STEP, z: from.z }, over = { x: from.x + dir.x * reach, y: up.y, z: from.z + dir.z * reach };
-  if (blocked(up, boxes) || blocked(over, boxes)) return null;
-  const floor = floorBelow(over, WALK.STEP, boxes);
+  if (blocked(up, boxes, balls) || blocked(over, boxes, balls)) return null;
+  const floor = floorBelow(over, WALK.STEP, boxes, balls);
   return floor && floor.y > from.y + 0.004 ? { pos: { x: over.x, y: floor.y, z: over.z }, normal: floor.normal } : null;
 }
 
@@ -75,7 +80,7 @@ function stepUp(from, dir, want, boxes) {
 // up: 0 = bounce off walls half up and half away, 1 = straight up.
 // Returns what happened: { jumped, bounced: null or the wall, landed: how hard (0 = no landing), climbed: metres stepped up or down }.
 export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
-  const dt = Math.min(Math.max(rawDt, 0.0001), 0.05), vel = state.vel, going = Math.hypot(wish.x, wish.z) > 0.01;
+  const dt = Math.min(Math.max(rawDt, 0.0001), 0.05), vel = state.vel, balls = bodyOf(state.size ?? 1), SPEED = WALK.SPEED * (state.fast ?? 1), going = Math.hypot(wish.x, wish.z) > 0.01;
   const news = { jumped: false, bounced: null, landed: 0, climbed: 0 };
   walk.early = jump ? WALK.EARLY : walk.early - dt;
   walk.late = state.grounded ? WALK.LATE : walk.late - dt;
@@ -84,16 +89,16 @@ export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
   if (state.grounded) walk.climbs = 0;
   const speed = Math.hypot(vel.x, vel.z);
   if (state.grounded) {
-    const dx = wish.x * WALK.SPEED - vel.x, dz = wish.z * WALK.SPEED - vel.z, away = Math.hypot(dx, dz);
-    const change = (going ? (speed > WALK.SPEED * 1.03 && dx * vel.x + dz * vel.z < 0 && wish.x * vel.x + wish.z * vel.z > speed * 0.7 ? WALK.SLOW : WALK.ACCEL) : WALK.STOP) * dt;
+    const dx = wish.x * SPEED - vel.x, dz = wish.z * SPEED - vel.z, away = Math.hypot(dx, dz);
+    const change = (going ? (speed > SPEED * 1.03 && dx * vel.x + dz * vel.z < 0 && wish.x * vel.x + wish.z * vel.z > speed * 0.7 ? WALK.SLOW : WALK.ACCEL) : WALK.STOP) * dt;
     const k = away > change ? change / away : 1;
     vel.x += dx * k; vel.z += dz * k; vel.y = 0;
   } else {
     if (going) { // steer, but never lose or gain speed by it beyond running speed
-      const push = Math.min(WALK.AIR * (walk.numb > 0 ? 0.2 : 1) * dt, WALK.SPEED - (vel.x * wish.x + vel.z * wish.z));
+      const push = Math.min(WALK.AIR * (walk.numb > 0 ? 0.2 : 1) * dt, SPEED - (vel.x * wish.x + vel.z * wish.z));
       if (push > 0) {
         vel.x += wish.x * push; vel.z += wish.z * push;
-        const now = Math.hypot(vel.x, vel.z), most = Math.max(speed, WALK.SPEED);
+        const now = Math.hypot(vel.x, vel.z), most = Math.max(speed, SPEED);
         if (now > most) { vel.x *= most / now; vel.z *= most / now; }
       }
     }
@@ -104,7 +109,7 @@ export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
       vel.y = WALK.JUMP;
       news.jumped = true;
     } else {
-      const wall = wallBeside(state.pos, boxes), into = wall ? vel.x * wall.n.x + vel.z * wall.n.z : 0;
+      const wall = wallBeside(state.pos, boxes, balls), into = wall ? vel.x * wall.n.x + vel.z * wall.n.z : 0;
       const climbing = up > 0.3, able = !climbing || (walk.climbs < WALK.CLIMBS && !walk.rest);
       if (wall && able && into < 1.2) { // 1.2: not already flying away from it
         const angle = Math.PI / 4 * (1 + up), power = WALK.BOUNCE * (1 + (WALK.TIRED ** walk.climbs - 1) * up), away = Math.cos(angle) * power, keep = 1 - up;
@@ -127,11 +132,11 @@ export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
   for (let i = 0; i < steps; i++) {
     const want = Math.hypot(vel.x, vel.z) * h, n = walk.normal;
     const rise = was ? -(n.x * vel.x + n.z * vel.z) / n.y * h : vel.y * h; // on a slope: along it
-    let out = settle({ x: pos.x + vel.x * h, y: pos.y + rise, z: pos.z + vel.z * h }, boxes);
+    let out = settle({ x: pos.x + vel.x * h, y: pos.y + rise, z: pos.z + vel.z * h }, boxes, balls);
     if (was && want > 0.0001) {
       const dir = { x: vel.x * h / want, z: vel.z * h / want };
       if ((out.pos.x - pos.x) * dir.x + (out.pos.z - pos.z) * dir.z < want * 0.6) {
-        const over = stepUp(pos, dir, want, boxes);
+        const over = stepUp(pos, dir, want, boxes, balls);
         if (over) { news.climbed += over.pos.y - pos.y; walk.normal = over.normal; out = { pos: over.pos, normals: [] }; }
       }
     }
@@ -150,7 +155,7 @@ export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
   }
   // Stay on the floor when it drops away a little: down ramps and small ledges.
   if (was || (floor && vel.y < 0.5)) {
-    const below = floorBelow({ x: pos.x, y: pos.y + 0.005, z: pos.z }, was ? WALK.STEP : 0.05, boxes);
+    const below = floorBelow({ x: pos.x, y: pos.y + 0.005, z: pos.z }, was ? WALK.STEP : 0.05, boxes, balls);
     if (below) {
       if (was && pos.y - below.y > 0.03) news.climbed += below.y - pos.y;
       pos = { x: pos.x, y: below.y, z: pos.z };

@@ -1,15 +1,15 @@
 // Online rooms. Everyone who joins the same room code sees each other.
-// Only movement is sent: head, hands, fingers, how far the mouth is open, and the fur colour.
+// Only movement is sent: head, hands, fingers, how far the mouth is open, the fur colour, and whether you are a gronk or Rictus.
 // Voices do not come through here: voice.js only uses the room to introduce players. Addresses and limits: netconfig.js. The rules: netcode.js.
 import { RealtimeClient } from "../vendor/realtime.js";
 import { NET } from "./netconfig.js";
 import { isHost, isPublic, publicRoom, roomTopic, seats, validCode } from "./netcode.js";
 
-// events: onStatus({ room, state, players }), onPlayers([{ id, color }]), onPose(id, data), onEvent(name, payload, id), onNewcomer()
+// events: onStatus({ room, state, players }), onPlayers([{ id, color, form }]), onPose(id, data), onEvent(name, payload, id), onNewcomer()
 // state is "SOLO", "JOINING", "ONLINE", "FULL" or "ERROR".
 export function createNet(events = {}) {
   const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(36).padStart(2, "0")).join("");
-  let client = null, channel = null, room = null, joined = false, attempt = 0, color = "#ffffff", others = [], order = [], joinedAt = 0;
+  let client = null, channel = null, room = null, joined = false, attempt = 0, color = "#ffffff", form = "gronk", others = [], order = [], joinedAt = 0;
   const status = { room: null, state: "SOLO", players: 1 };
   function report(state, players = 1) {
     Object.assign(status, { room: state === "ONLINE" || state === "JOINING" ? room : null, state, players });
@@ -22,12 +22,12 @@ export function createNet(events = {}) {
     if (others.length) { others = []; events.onPlayers?.([]); }
     if (old && client) void client.removeChannel(old).catch?.(() => {});
   }
-  const mine = () => ({ c: color, t: joinedAt });
+  const mine = () => ({ c: color, t: joinedAt, f: form === "rictus" ? 1 : 0 });
   function members() {
     const list = [];
     for (const [key, entries] of Object.entries(channel.presenceState())) {
       const entry = entries[0];
-      if (entry && Number.isFinite(entry.t)) list.push({ id: key, at: entry.t, color: /^#[0-9a-f]{6}$/i.test(entry.c) ? entry.c : "#ffffff" });
+      if (entry && Number.isFinite(entry.t)) list.push({ id: key, at: entry.t, color: /^#[0-9a-f]{6}$/i.test(entry.c) ? entry.c : "#ffffff", form: entry.f === 1 ? "rictus" : "gronk" });
     }
     return list;
   }
@@ -60,7 +60,7 @@ export function createNet(events = {}) {
       const before = new Set(others.map((p) => p.id)), wasJoined = joined;
       joined = true;
       order = inside;
-      others = all.filter((m) => m.id !== id && inside.includes(m.id)).map(({ id, color }) => ({ id, color }));
+      others = all.filter((m) => m.id !== id && inside.includes(m.id)).map(({ id, color, form }) => ({ id, color, form }));
       report("ONLINE", others.length + 1);
       events.onPlayers?.(others);
       if (wasJoined && others.some((p) => !before.has(p.id)) && isHost(id, all)) events.onNewcomer?.();
@@ -87,6 +87,7 @@ export function createNet(events = {}) {
     joinPublic() { open(publicRoom(1), 2); },
     leave() { if (!channel) return; drop(); report("SOLO"); },
     setColor(hex) { color = hex; if (joined) void channel.track(mine()); },
+    setForm(name) { if (name === form) return; form = name; if (joined) void channel.track(mine()); },
     sendPose(data) { send("p", { i: id, d: data }); },
     sendEvent(name, data) { send("e", { i: id, n: name, d: data }); }
   };

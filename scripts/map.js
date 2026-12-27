@@ -26,7 +26,19 @@ export const MIRROR = { x: -19.7, z: 0.05, width: 2.6, height: 2.3, facing: 1 };
 // Where the keys of the computer are. The desk itself is under "Den" further down.
 export const KEYBOARD = { pos: [8.93, 0.405, 7.45], yaw: -Math.PI / 2, tilt: 0.17 };
 // The middle of its screen, which faces west. PC players look at it from close by (desktop.js).
-export const SCREEN = { pos: [9.475, 0.673, 7.25] };
+export const SCREEN = { pos: [9.475, 0.673, 7.25], yaw: -Math.PI / 2 };
+
+// The two maps. SANDBOX lies 20 m east of the main map; nobody can walk from one to the other, the PLAY buttons take you there.
+export const PLACES = {
+  main: { spawn: SPAWN, keyboard: KEYBOARD, screen: SCREEN },
+  sandbox: {
+    spawn: { x: 42, y: 0, z: 27.95, yaw: Math.PI }, keyboard: { pos: [41.95, 0.405, 28.83], yaw: Math.PI, tilt: 0.17 }, screen: { pos: [42.15, 0.673, 29.375], yaw: Math.PI }
+  }
+};
+export const placeOf = (x) => (x > 20 ? "sandbox" : "main");
+// SANDBOX: past the red line, players who are Rictus can attack you.
+export const PVP = { x: [30, 56], z: [-6, 16] };
+export const inPvp = (p) => p.x > PVP.x[0] && p.x < PVP.x[1] && p.z > PVP.z[0] && p.z < PVP.z[1];
 
 // ================= Rooms =================
 const WARM = [0.29, 0.22, 0.148], DIM = [0.185, 0.17, 0.15], GREY = [0.195, 0.205, 0.215], COOL = [0.2, 0.232, 0.272];
@@ -84,6 +96,11 @@ for (const x of [-31, -36]) fill([x, x + 0.5], [3, 3.75], [9.5, 27.5]);
 fill([-27.5, -25], [FLOOR, DOCK], [15.5, 20.25], { floor: "concrete" });                       // loading dock
 room("doorway", [-3.5, -0.5], [FLOOR, -0.5], [23, 24.25], cold);                                    // gate of the lower room
 
+// SANDBOX: one big hall. The computer is on the south wall, the PVP zone is everything north of the red line (z = 16).
+const SB = { x: [30, 56], z: [-6, 30], top: 7 };
+room("sandbox", SB.x, [0, SB.top], SB.z, warm, { ambient: [0.17, 0.158, 0.138] });
+room("sandbox", [56, 56.75], [0, 3.25], [19, 23], warm);                                        // doorway to the next room (closed)
+
 export const LEVEL = carve(ROOMS);
 // Which areas can be seen from each area; the rest is not drawn. The gate counts as open: you can see through its lattice.
 // Moved a wall or added an opening? Check this list, or part of the map may be missing from view.
@@ -91,7 +108,8 @@ export const VIEWS = {
   lobby: ["lobby", "fan", "game", "bay", "corridor", "doorway", "passage"], game: ["game", "lobby", "fan", "bay", "corridor", "doorway", "passage"],
   fan: ["fan", "lobby", "game", "bay", "corridor", "doorway"], bay: ["bay", "lobby", "fan", "game", "doorway", "passage"],
   corridor: ["corridor", "fan", "lobby", "game", "hall", "passage"], hall: ["hall", "corridor", "passage", "doorway"],
-  passage: ["passage", "hall", "doorway", "bay", "lobby", "game"], doorway: ["doorway", "passage", "hall", "bay", "lobby", "game"]
+  passage: ["passage", "hall", "doorway", "bay", "lobby", "game"], doorway: ["doorway", "passage", "hall", "bay", "lobby", "game"],
+  sandbox: ["sandbox"]
 };
 
 // ================= Building blocks =================
@@ -101,6 +119,8 @@ export const PIPES = [];
 export const LIGHTS = [];
 export const SIGNS = [];       // pictures drawn by signs.js: { picture, face, pos, w, h }
 export const PODIUMS = [];
+export const STATUES = [];     // { who: "gronk" or "rictus", x, y, z, yaw, size, color, lean }
+export const BUTTONS = [];     // red buttons: { id, x, y, z, yaw (which way it faces), words, prompt }: see buttons.js
 export const RAMPS = [];
 export const GATES = [];
 export const GLASS = [];       // breakable window panes: see glass.js
@@ -132,7 +152,11 @@ const SHAPES = {
   shop_letters: [[0, 0, 0.07, 2.9, 0.6, 0.14]],
   forklift: [[0, 0.5, -0.3, 1.2, 0.96, 1.75], [0, 2.0, -0.3, 1.02, 0.1, 1.0], [0, 1.1, 0.62, 0.8, 2.2, 0.16], [0, 0.07, 1.22, 0.62, 0.06, 1.1],
     [0.48, 1.4, 0.2, 0.08, 1.2, 0.08], [-0.48, 1.4, 0.2, 0.08, 1.2, 0.08], [0.48, 1.4, -0.78, 0.08, 1.2, 0.08], [-0.48, 1.4, -0.78, 0.08, 1.2, 0.08]],
-  container: [[0, 1.225, 0, 2.4, 2.45, 5.0]], gate_button: [], wall_light: [], ceiling_light: [], spotlight: [], door_signal: []
+  container: [[0, 1.225, 0, 2.4, 2.45, 5.0]],
+  crusher: [[0, 0.185, 0, 2.7, 0.37, 2.1], [1.42, 2.5, 0, 0.46, 5.0, 0.62], [-1.42, 2.5, 0, 0.46, 5.0, 0.62], [0, 5.0, 0, 3.5, 0.75, 0.8], [0, 3.12, 0, 2.28, 0.3, 1.8], [0, 4.0, 0, 0.7, 1.3, 0.7]],
+  tank: [[0, 1.2, 0, 1.74, 2.4, 0.9], [0, 1.2, 0, 0.9, 2.4, 1.74], [0, 1.2, 0, 1.36, 2.4, 1.36], [0, 2.55, 0, 0.44, 0.34, 0.44]],
+  stand: [[0, 0.5, 0, 0.36, 1.0, 0.34]], pedestal: [[0, 0.38, 0, 1.9, 0.76, 0.8], [0, 0.38, 0, 0.8, 0.76, 1.9], [0, 0.38, 0, 1.45, 0.76, 1.45]], hall_lamp: [], sandbox_letters: [],
+  gate_button: [], wall_light: [], ceiling_light: [], spotlight: [], door_signal: []
 };
 const KINDS = { keyboard: undefined, computer: undefined, pallet: "wood" }; // other models sound like metal
 // Place a model. yaw is in degrees: 0 faces south (+z), 90 east, 180 north, -90 west.
@@ -271,7 +295,7 @@ wallLantern("-z", -19.15, 1.75, 8); wallLantern("-z", -15.08, 1.75, 8);
 
 // ================= Game-mode hall =================
 // A podium for each game mode. Without a mode it says WIP and holds a crate.
-// mode: { name, statue: the colour of the gronk on top, size: how many times bigger than a player, float: how high its hands hang above the podium }. It also gets a PLAY button.
+// mode: { name, statue: the colour of the gronk on top, size: how many times bigger than a player, float: how high its hands hang above the podium, id: what its PLAY button does (game.js) }.
 function podium(x, z, yaw, color, light, mode = null) {
   prop("podium", x, 0, z, yaw, { paint: `glow_${color}` });
   prop("podium_lamp", x, 3.4, z, yaw, { paint: `glow_${color}` });
@@ -280,13 +304,14 @@ function podium(x, z, yaw, color, light, mode = null) {
     const low = 0.66 + mode.float, s = mode.size;
     solid([x, low + 0.36 * s, z], [0.36 * s, 0.44 * s, 0.36 * s]);
     solid([x, low + 0.74 * s, z], [0.32 * s, 0.31 * s, 0.32 * s]);
+    BUTTONS.push({ id: mode.id, x: x + Math.sin(rad(yaw)) * 1.137, y: 0.31, z: z + Math.cos(rad(yaw)) * 1.137, yaw: rad(yaw), words: "PLAY", prompt: "to Play" }); // on the panel in podium.obj
   }
   PODIUMS.push({ x, y: 0.66, z, yaw: rad(yaw), color, text: mode?.name ?? "WIP", mode });
   glow(x, 3.1, z, light, 2.4, 6);
   glow(x + Math.sin(rad(yaw)) * 0.9, 0.95, z + Math.cos(rad(yaw)) * 0.9, light, 0.35, 3);
 }
 podium(8.25, -7.0, -90, "blue", "#5da2ff");
-podium(8.25, -2.75, -90, "green", "#9dff3c", { name: "SANDBOX", statue: "#a4ff3a", size: 2.3, float: 0.2 });
+podium(8.25, -2.75, -90, "green", "#9dff3c", { name: "SANDBOX", statue: "#a4ff3a", size: 2.3, float: 0.2, id: "sandbox" });
 podium(-3.9, -3.3, 90, "red", "#ff5a4a");
 podium(-3.9, -7.3, 90, "orange", "#ffa63c");
 // The shop: rolled down, boarded up, fenced off.
@@ -385,6 +410,77 @@ gate("south", -2, 24.05, 0, 3, [["+x", -3.5, FLOOR + 1.15, 23.45], ["+z", -4.0, 
 glow(-2, -0.8, 23.4, COOL_LIGHT, 1.6, 5);
 block([-2, -0.54, 23.4], [1.3, 0.08, 0.3], "black", false); block([-2, -0.585, 23.4], [1.2, 0.02, 0.2], "light", false);
 for (const [y, shift] of [[-0.425, 0], [-0.285, 0.21]]) stripes([-2, y, 22.985], [3.1, 0.14, 0.03], shift);
+
+// ================= SANDBOX =================
+// Lights: hall lamps that hang low, and small panels in the ceiling.
+for (const x of [35, 43, 51]) for (const z of [-1, 7.5, 15.5, 24]) {
+  prop("hall_lamp", x, 4.7, z, 0);
+  glow(x, 4.5, z, WARM_LIGHT, 8.2, 11, [0.8, 0.8]);
+}
+for (const x of [39, 47]) for (const z of [3, 11.5, 20]) prop("ceiling_light", x, SB.top, z, 90, { paint: "light_warm" });
+for (const x of [39, 47]) glow(x, SB.top - 0.3, 11.5, WARM_LIGHT, 6, 12, [1.2, 1.2]);
+// Steel under the ceiling.
+for (const z of [-3.5, 1.2, 5.3, 9.6, 13.6, 17.8, 22, 26.6]) block([43, SB.top - 0.16, z], [26, 0.32, 0.16], "black", false);
+for (const x of [37, 49]) block([x, SB.top - 0.42, 12], [0.2, 0.24, 36], "black", false);
+// Dark steel along the lower part of the walls, with a thin orange light on its edge.
+const band = (x, z, w, d) => { block([x, 0.95, z], [w, 1.9, d], "dark", false); block([x, 1.915, z], [w > d ? w : w + 0.02, 0.03, w > d ? d + 0.02 : d], "glow_orange", false); };
+band(43, SB.z[0] + 0.03, 26, 0.06); band(43, SB.z[1] - 0.03, 26, 0.06); band(SB.x[0] + 0.03, 12, 0.06, 36);
+band(SB.x[1] - 0.03, 6.5, 0.06, 25); band(SB.x[1] - 0.03, 26.5, 0.06, 7);
+// Spawn: the computer, the way back to the main map on its left, the leaderboard on its right.
+block([42, 0.325, 29.25], [4.0, 0.07, 1.4], "desk");
+block([42, 0.145, 29.35], [3.8, 0.29, 1.2], "skirting");
+prop("computer", 42.15, 0.36, 29.5, 180, { scale: 0.7 });
+prop("keyboard", ...PLACES.sandbox.keyboard.pos, 180, { tilt: PLACES.sandbox.keyboard.tilt });
+prop("desk_lamp", 40.65, 0.36, 29.45, 155, { paint: "greypaint" });
+glow(40.9, 0.9, 29.2, LANTERN, 3.2, 6);
+sign("leaderboard", "-z", 37.6, 1.75, 30, 2.5, 1.55);
+podium(46.6, 28.1, 180, "violet", "#7d6bff", { name: "REGULAR", statue: "#391cff", size: 2.3, float: 0.2, id: "main" }); // R2 G1 B9
+// A dark mat with yellow edges on the floor.
+function mat(x, z, w, d) {
+  block([x, 0.006, z], [w, 0.012, d], "counter", false);
+  for (const s of [-1, 1]) { block([x + s * (w / 2 - 0.05), 0.008, z], [0.1, 0.016, d], "yellow", false); block([x, 0.008, z + s * (d / 2 - 0.05)], [w, 0.016, 0.1], "yellow", false); }
+}
+mat(43, 21, 4.2, 7); mat(54.4, 21, 3.1, 4.6); mat(32.4, 23.2, 4.2, 8.6);
+// Who do you want to be? Two statues, each with a button.
+function statue(who, z, size, color, lean) {
+  prop("pedestal", 31.8, 0, z, 90);
+  STATUES.push({ who, x: 31.8, y: 0.775, z, yaw: Math.PI / 2, size, color, lean });
+  solid([31.8, 0.76 + 0.45 * size, z], [0.36 * size, 0.7 * size, 0.4 * size]);
+  prop("stand", 33.3, 0, z - 1.3, 90);
+  BUTTONS.push({ id: `be-${who}`, x: 33.3 + 0.176, y: 0.74, z: z - 1.3, yaw: Math.PI / 2, words: who.toUpperCase(), prompt: `to become ${who === "rictus" ? "Rictus" : "a Gronk"}` });
+  glow(33.4, 2.6, z, WARM_LIGHT, 3.4, 6);
+}
+statue("gronk", 25.3, 1.7, "#a4ff3a", 0.12);
+statue("rictus", 21.4, 1.7, null, 0.3);
+// The doorway to the next room: shut, like the shop.
+prop("shop_front", 56.48, 0, 21, -90);
+sign("wip", "-x", 56.24, 1.6, 21, 1.7, 0.72, { frame: 0.04, depth: 0.03, solid: false });
+prop("barrier", 54.9, 0, 19.95, -84, { shape: [[0, 0.42, 0, 1.75, 0.84, 0.3]] }); prop("barrier", 54.95, 0, 22.05, -95, { shape: [[0, 0.42, 0, 1.75, 0.84, 0.3]] });
+for (const z of [18.88, 23.12]) block([55.95, 1.7, z], [0.16, 3.4, 0.24], "black", false);
+block([55.95, 3.37, 21], [0.16, 0.24, 4.48], "black", false);
+// The red line. North of it is the PVP zone.
+block([43, 0.007, PVP.z[1]], [26, 0.014, 0.11], "red_light", false);
+[36.4, 40.9, 45.2, 49.7].forEach((x, i) => { // nothing to spawn yet: only the look
+  prop("stand", x, 0, 16.75, 0);
+  if (i < 2) crate(x, 1.0, 16.75, i ? 0.46 : 0.42, i * 9 - 4);
+  else prop("barrel", x, 1.0, 16.75, 0, { paint: i === 2 ? "bluepaint" : "redpaint", scale: 0.5 });
+});
+prop("sandbox_letters", 43, 4.1, SB.z[0], 0);
+glow(43, 4.1, SB.z[0] + 0.9, "#9dff3c", 2.2, 7);
+prop("crusher", 36.4, 0, 5.2, 0);
+prop("stand", 38.9, 0, 6.5, 20);
+stripes([36.4, 0.006, 6.75], [4.2, 0.012, 0.26]);
+prop("forklift", 33.6, 0, 9.4, 160, { shape: [[0, 0.5, 0, 1.3, 0.96, 1.7], [0, 2.0, -0.2, 1.0, 0.1, 1.0], [0, 1.1, 0.62, 0.7, 2.2, 0.25]] });
+prop("forklift", 51.6, 0, -2.4, -35, { shape: [[0, 0.5, 0, 1.6, 0.96, 1.6], [0, 2.0, -0.2, 1.0, 0.1, 1.0], [-0.35, 1.1, 0.5, 0.75, 2.2, 0.5]] });
+[12.9, 7.2, 4.3, 1.4, -1.5].forEach((z, i) => stockedRack(30.68, 0, z, 90, i % 4, i % 2 === 0));
+[13.4, 10.5, 7.6, 4.7, 1.8, -1.1].forEach((z, i) => { stockedRack(55.32, 0, z, -90, (i + 2) % 4, i % 3 !== 1); if (i % 3 === 0) { barrel(55.32, 2.19, z - 0.5, "rust"); barrel(55.32, 2.19, z + 0.25, "bluepaint"); } });
+prop("tank", 31.5, 0, -4.4, 20); prop("tank", 47.4, 0, -4.7, -10); prop("tank", 54.5, 0, -4.6, 0);
+for (const [x, z, size, turn, top] of [[42.6, 11.8, 1.15, 8, 0.8], [47.8, 8.6, 1.2, -12, 0.85], [44.2, 3.4, 1.15, 20, 0.75], [39.4, -1.2, 1.2, -6, 0.8], [50.9, 12.9, 1.1, 5, 0.8], [36.2, 13.0, 1.15, -9, 0.78], [50.2, 3.3, 1.15, 14, 0]]) {
+  crate(x, 0, z, size, turn);
+  if (top) crate(x + 0.06, size, z - 0.05, top, turn + 17);
+}
+crate(48.95, 0, 7.75, 0.8, 31); crate(43.1, 0, 2.55, 0.7, -14);
+for (const [x, z, paint] of [[43.6, 11.35, "bluepaint"], [46.7, 9.3, "redpaint"], [46.55, 8.6, "bluepaint"], [45.2, 3.9, "bluepaint"], [40.5, -1.0, "redpaint"], [51.9, 12.5, "bluepaint"], [37.2, 12.6, "bluepaint"], [49.3, 3.9, "rust"], [41.2, 7.0, "yellowpaint"], [41.85, 7.25, "bluepaint"]]) barrel(x, 0, z, paint, x * 50);
 
 // ================= Collision boxes =================
 function toBox({ centre: [x, y, z], size: [sx, sy, sz], pitch = 0, kind, grating }) {

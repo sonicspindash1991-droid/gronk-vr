@@ -90,11 +90,13 @@ export async function loadMonkey(assets) {
 }
 
 export class Monkey {
-  constructor(template, color) {
+  // size: how big one unit of the model file becomes, in metres. Rictus fits too: his model has the same bones and parts (rictus.js).
+  constructor(template, color, size = 1.3) {
+    this.size = size;
     this.group = new THREE.Group();
     this.model = clone(template); // independent skeleton and morph targets per monkey
     this.group.add(this.model);
-    this.group.scale.setScalar(1.3); // uniform normalization, once, above the whole rig
+    this.group.scale.setScalar(size); // uniform normalization, once, above the whole rig
     this.bones = new Map(); this.rest = new Map(); this.meshes = []; this.armStretch = new Map();
     this.model.traverse(node => {
       if (node.isBone && node.parent?.name !== node.name) {
@@ -118,7 +120,8 @@ export class Monkey {
         directions.push(new THREE.Vector3(0, 1, 0).transformDirection(bind));
       }
       this.armStretch.set(mesh.name, stretches);
-      mesh.material.onBeforeCompile = shader => {
+      for (const material of [mesh.material].flat()) {
+      material.onBeforeCompile = shader => {
         shader.uniforms.armStretch = { value: stretches };
         shader.uniforms.armOrigins = { value: origins };
         shader.uniforms.armDirections = { value: directions };
@@ -139,10 +142,14 @@ vec4 extendArm(vec4 p, float index) {
           transformed = (bindMatrixInverse * skinned).xyz;
         `);
       };
-      mesh.material.customProgramCacheKey = () => `gronk-arm-extension-${count}`;
+      material.customProgramCacheKey = () => `gronk-arm-extension-${count}`;
+      }
     }
     this.setColor(color);
     this.group.updateMatrixWorld(true);
+    // Length of the upper and lower arm in metres, measured: some model files hide an extra scale in their skeleton.
+    const at = (name) => this.bones.get(name).getWorldPosition(new THREE.Vector3());
+    this.arms = ["L", "R"].map((side) => [at(`upperarm_${side}`).distanceTo(at(`lowerarm_${side}`)), at(`lowerarm_${side}`).distanceTo(at(`hand_${side}`))]);
     const head = this.bones.get("head");
     // The headset sits between the eyes, not at the neck joint.
     const eyes = ["eye_L", "eye_R"].map(name => this.bones.get(name)).filter(Boolean);
@@ -275,8 +282,7 @@ vec4 extendArm(vec4 p, float index) {
       const dir = offset.divideScalar(distance);
       // Two-link arm that resizes to reach the hand with a constant gentle
       // bend, so it stays a full tube instead of folding at the elbow.
-      const a0 = this.rest.get(`lowerarm_${suffix}`).pos.length() * 1.3;
-      const b0 = this.rest.get(`hand_${suffix}`).pos.length() * 1.3;
+      const [a0, b0] = this.arms[i];
       const size = Math.max(ARM_MIN_SCALE, distance / ((a0 + b0) * ARM_STRAIGHTNESS));
       const a = a0 * size, b = b0 * size;
       const d = Math.max(Math.abs(a-b) + 0.001, Math.min(distance, a+b-0.001));

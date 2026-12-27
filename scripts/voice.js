@@ -3,6 +3,7 @@
 // The room (net.js) is only used to introduce two players to each other. Each voice comes from that player's monkey.
 import { NET } from "./netconfig.js";
 import { settings, volume } from "./settings.js";
+import { createPitch } from "./pitch.js";
 
 const HEAR = { refDistance: 1.6, rolloffFactor: 1.1, maxDistance: 60 }; // full loudness up to refDistance metres, then fading
 const GATHER_TIME = 1500;   // ms to look for ways to reach the other player before sending what was found
@@ -20,7 +21,7 @@ export function createVoice({ id, send, onStatus = () => {} }) {
 
   function silence(peer) {
     if (!peer.nodes) return;
-    peer.nodes.source.disconnect(); peer.nodes.panner.disconnect();
+    peer.nodes.source.disconnect(); peer.nodes.panner.disconnect(); peer.nodes.changer?.stop();
     peer.nodes.element.srcObject = null;
     peer.nodes = null;
   }
@@ -46,8 +47,17 @@ export function createVoice({ id, send, onStatus = () => {} }) {
     element.muted = true; element.srcObject = stream;
     element.play().catch(() => {});
     const source = context.createMediaStreamSource(stream), panner = new PannerNode(context, { panningModel: "HRTF", distanceModel: "inverse", ...HEAR });
-    source.connect(panner).connect(out);
-    peer.nodes = { element, source, panner };
+    const level = context.createGain();
+    source.connect(level).connect(panner).connect(out);
+    peer.nodes = { element, source, level, panner, changer: null, pitch: 1 };
+  }
+  // Higher or lower than their real voice: 1 = unchanged.
+  function change(nodes, pitch) {
+    if (nodes.pitch === pitch) return;
+    nodes.pitch = pitch;
+    nodes.source.disconnect(); nodes.changer?.stop();
+    nodes.changer = pitch === 1 ? null : createPitch(context, pitch);
+    if (nodes.changer) { nodes.source.connect(nodes.changer.input); nodes.changer.output.connect(nodes.level); } else nodes.source.connect(nodes.level);
   }
   function retry(other, peer) {
     hangUp(peer);
@@ -169,7 +179,7 @@ export function createVoice({ id, send, onStatus = () => {} }) {
       report();
     },
     setPlayers(list) { players = list; match(); },
-    // Once a frame. head, forward and up: our own ears. where(id): that player's head, or null while unknown.
+    // Once a frame. head, forward and up: our own ears. where(id): { at: that player's head, or null while unknown, pitch, loud }.
     update(head, forward, up, where) {
       if (!context) return; // Rictus is heard with these ears too, also without other players
       const ears = context.listener;
@@ -181,8 +191,11 @@ export function createVoice({ id, send, onStatus = () => {} }) {
       out.gain.value = volume("voices");
       for (const [other, peer] of peers) {
         if (!peer.nodes) continue;
-        const at = where(other) ?? head;
-        place(peer.nodes.panner, at.x, at.y, at.z);
+        const { at = null, pitch = 1, loud = 1 } = where(other) ?? {};
+        change(peer.nodes, pitch);
+        peer.nodes.level.gain.value = loud;
+        const from = at ?? head;
+        place(peer.nodes.panner, from.x, from.y, from.z);
       }
     },
     close() { players = []; match(); mic?.stop(); void context?.close(); context = null; },

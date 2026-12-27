@@ -97,8 +97,8 @@ export function buildGlass(scene, material) {
   // Everything of the player that can meet a window: where it is, and where it will be by the end of this frame.
   function partsOf(state, input, dt) {
     const world = (local, ahead) => ({ x: state.pos.x + local.x + state.vel.x * ahead, y: state.pos.y + local.y + state.vel.y * ahead, z: state.pos.z + local.z + state.vel.z * ahead });
-    const chest = { x: input.head.x, y: input.head.y - TUNING.TORSO_DROP, z: input.head.z };
-    const parts = [{ name: "head", radius: TUNING.HEAD_RADIUS, now: world(input.head, 0), next: world(input.head, dt) }, { name: "body", radius: TUNING.TORSO_RADIUS, now: world(chest, 0), next: world(chest, dt) }];
+    const size = state.size ?? 1, chest = { x: input.head.x, y: input.head.y - TUNING.TORSO_DROP * size, z: input.head.z };
+    const parts = [{ name: "head", radius: TUNING.HEAD_RADIUS * size, now: world(input.head, 0), next: world(input.head, dt) }, { name: "body", radius: TUNING.TORSO_RADIUS * size, now: world(chest, 0), next: world(chest, dt) }];
     input.hands.forEach((hand, i) => { if (hand && state.hands[i].init) parts.push({ name: "hand", radius: TUNING.HAND_RADIUS, now: state.hands[i].pos, next: world(hand, dt) }); });
     return parts;
   }

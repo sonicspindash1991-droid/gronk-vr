@@ -1,21 +1,21 @@
-// A gronk that never moves: posed once while loading, then frozen into plain geometry.
+// A gronk (or Rictus) that never moves: posed once while loading, then frozen into plain geometry.
 // No skeleton to work out every frame, and only one draw per material, so it costs the headset next to nothing.
 import * as THREE from "three";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
 import { ARM_STRAIGHTNESS, Monkey } from "./monkey.js";
 
-const LEAN = 0.07; // how far the arms hang away from the body, in radians
+export const LEAN = 0.07; // how far the arms hang away from the body, in radians
 
 // Upright, both arms hanging straight down: as low as the hands go without the arms getting longer.
-function hang(monkey) {
+function hang(monkey, lean) {
   const hand = () => ({ pos: new THREE.Vector3(), quat: new THREE.Quaternion(), curls: [0.1, 0.15, 0.2] });
-  const pose = { headPos: new THREE.Vector3(), headQuat: new THREE.Quaternion(), hands: [hand(), hand()] };
+  const pose = { headPos: new THREE.Vector3(), headQuat: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.max(0, lean - 0.12)), hands: [hand(), hand()] };
   monkey.setPose(pose); // the shoulders are in place after this
   pose.hands.forEach(({ pos, quat }, i) => {
     const side = i ? "R" : "L", s = i ? 1 : -1;
     monkey.bones.get(`upperarm_${side}`).getWorldPosition(pos);
-    const length = (monkey.rest.get(`lowerarm_${side}`).pos.length() + monkey.rest.get(`hand_${side}`).pos.length()) * 1.3 * ARM_STRAIGHTNESS;
-    pos.x += s * Math.sin(LEAN) * length; pos.y -= Math.cos(LEAN) * length;
+    const length = (monkey.arms[i][0] + monkey.arms[i][1]) * ARM_STRAIGHTNESS;
+    pos.x += s * Math.sin(lean) * length; pos.y -= Math.cos(lean) * length;
     quat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2); // fingers down, palms towards the body
   });
   monkey.setPose(pose);
@@ -53,10 +53,10 @@ function freeze(mesh, stretch) {
 }
 
 // template: what loadMonkey() returned. place: where its lowest point is, which way it faces and how big it is.
-// lit(geometry): bakes the light of the map into the corners. Returns a list of meshes.
-export function buildStatue(template, color, place, lit) {
-  const monkey = new Monkey(template, color), kinds = new Map();
-  hang(monkey);
+// lit(geometry): bakes the light of the map into the corners. size: see Monkey. Returns a list of meshes.
+export function buildStatue(template, color, place, lit, { lean = LEAN, size } = {}) {
+  const monkey = new Monkey(template, color, size), kinds = new Map();
+  hang(monkey, lean);
   for (const mesh of monkey.meshes) {
     const g = freeze(mesh, monkey.armStretch.get(mesh.name)), index = mesh.geometry.index;
     const all = index ? [...index.array] : [...Array(g.getAttribute("position").count).keys()];
