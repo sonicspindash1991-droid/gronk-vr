@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>gronk - map viewer</title>
+<title>gronk - spectate</title>
 <link rel="icon" href="./favicon.png" type="image/png">
 <!--
-  Fly around the map on a PC, without a headset. For looking only: no monkey, no gravity, no walls.
+  "Spectate" on the home page. Fly around the map on a PC, without a headset. For looking only: no monkey, no gravity, no walls.
   It shows the same map as the game (scripts/map.js), so refresh this page after changing the map.
   Like the game, it needs a web address (https:// or localhost), not a file opened straight off a disk.
 -->
@@ -19,6 +19,8 @@
   #where { left: 12px; bottom: 12px; padding: 4px 12px; }
   #status { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 16px 24px; max-width: 34em; font-size: 16px; white-space: pre-line; }
   b { color: #ffd21f; }
+  #back { position: fixed; right: 12px; top: 12px; padding: 8px 14px; color: #fff; background: rgba(0, 0, 0, .6); border-radius: 8px; font: 14px/1.6 Consolas, "Courier New", monospace; text-decoration: none; }
+  #back:hover, #back:focus-visible { background: #fff; color: #000; }
   [hidden] { display: none; }
 </style>
 <script type="importmap">
@@ -32,9 +34,11 @@
   <b>Mouse</b> look (click first, Esc to let go)<br>
   <b>Arrows</b> look<br>
   <b>F</b> press the door button (lower room)<br>
+  <b>G</b> smash the nearest window (<b>Shift+G</b>: hard)<br>
   <b>Shift</b> faster &nbsp; <b>R</b> back to spawn &nbsp; <b>H</b> hide this
 </div>
 <div id="where" hidden></div>
+<a id="back" href="./index.html">Back to menu</a>
 <div id="status">Loading the map…</div>
 <script>
   if (location.protocol === "file:") document.getElementById("status").textContent =
@@ -45,6 +49,7 @@ import * as THREE from "three";
 import { buildWorld } from "./scripts/world.js";
 import { createComputer } from "./scripts/computer.js";
 import { createGates, createGateSounds } from "./scripts/gates.js";
+import { createGlassSounds } from "./scripts/glass.js";
 import { settings } from "./scripts/settings.js";
 import { SPAWN } from "./scripts/map.js";
 
@@ -88,11 +93,12 @@ addEventListener("mousemove", (event) => {
 // ---- Keys ----
 const USED = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "ShiftLeft", "ShiftRight"];
 const held = new Set();
-let pushDoor = false;
+let pushDoor = false, smashWindow = null;
 addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.code === "KeyR") toSpawn();
   else if (event.code === "KeyF" && !event.repeat) pushDoor = true;
+  else if (event.code === "KeyG" && !event.repeat) smashWindow = { strong: event.shiftKey };
   else if (event.code === "KeyH" && !event.repeat) help.hidden = !help.hidden;
   else if (USED.includes(event.code)) { held.add(event.code); event.preventDefault(); }
 });
@@ -114,10 +120,10 @@ function fly(dt) {
 }
 
 try {
-  const { mirror, gateMeshes, keys, update } = await buildWorld(scene);
+  const { mirror, gateMeshes, glass, keys, update } = await buildWorld(scene);
   const computer = createComputer(keys);
   computer.setColor(settings.color ?? "#2f7cf6");
-  const gates = createGates(), playGateSounds = createGateSounds();
+  const gates = createGates(), playGateSounds = createGateSounds(), playGlassSound = createGlassSounds();
   gates.gates.forEach((g, i) => { g.mesh = gateMeshes[i]; });
   status.hidden = true;
   where.hidden = false;
@@ -130,6 +136,16 @@ try {
     computer.update(dt, [null, null]);
     playGateSounds(gates.update(dt, pushDoor ? [gates.gates[0].gate.buttons[0]] : [], null)); // F puts a pretend hand on the button
     pushDoor = false;
+    glass.update(dt);
+    if (smashWindow) { // as if somebody jumped through it, away from the camera
+      const c = camera.position, middle = (g) => new THREE.Vector3((g.x[0] + g.x[1]) / 2, (g.y[0] + g.y[1]) / 2, g.z);
+      const g = glass.windows.filter((w) => !w.broken).sort((a, b) => middle(a).distanceTo(c) - middle(b).distanceTo(c))[0];
+      if (g) {
+        glass.smash(g, middle(g), new THREE.Vector3(0, -0.5, (c.z < g.z ? 1 : -1) * (smashWindow.strong ? 6.5 : 4)));
+        playGlassSound(smashWindow);
+      }
+      smashWindow = null;
+    }
     update(dt, camera.position, camera.position, true);
     if (mirror.inView(camera.position, camera.quaternion)) {
       mirror.update(camera.position, camera.quaternion, camera.projectionMatrix, camera.near, camera.far);

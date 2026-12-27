@@ -9,13 +9,13 @@
   gronk. Same layout as the GitHub repository: index.html, the model, sounds
   and textures sit side by side, with the game code in scripts/ and vendor/.
   - Text and buttons: the <body> section just below the styles.
-  - Look of the start screen: the <style> section.
+  - Look of the home page: the <style> section. Not used right now: site_render.png (made by tools/render_gronk.html).
   - Monkey colors: scripts/colors.js
   - The map: scripts/map.js (rooms, props and lights, in metres; there is a floor plan at the top).
   - Words and pictures on signs and screens: scripts/signs.js
   - Materials and texture sizes: scripts/world.js
   - Sliding gates: scripts/gates.js
-  - Fly around the map on a PC, without a headset: test.html
+  - Spectate (fly around the map on a computer): test.html
   - The computer (pages, keys): scripts/computer.js; the choices it saves: scripts/settings.js
   - Prop models: models/ (made by tools/make_models.py; the game does not need tools/)
   - Movement feel and body collision: TUNING in scripts/locomotion.js
@@ -25,28 +25,36 @@
   not from a file opened straight off a disk.
 -->
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f14; }
-  body { font-family: "Comic Sans MS", "Comic Sans", "Comic Neue", cursive; color: #1d1a2b; }
+  :root { color-scheme: dark; --violet: #6a4cff; --quiet: #a3a3ad; }
+  html, body { margin: 0; height: 100%; background: #000; }
+  body { color: #fff; font: 17px/1.55 "Barlow", "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  [hidden] { display: none !important; }
   #game { position: fixed; inset: 0; }
-  #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
-          justify-content: space-between; padding: 24px; box-sizing: border-box; pointer-events: none; }
-  .panel { background: #fffbea; border-radius: 18px; padding: 12px 22px; margin: 0;
-           box-shadow: 0 8px 18px rgba(0,0,0,.2); text-align: center; font-size: 18px; }
-  h1.panel { font-size: 48px; }
-  #bottom { pointer-events: auto; width: 100%; max-width: 680px; display: flex;
-            flex-direction: column; align-items: center; gap: 20px; }
-  #colors { display: flex; align-items: center; gap: 16px; font-weight: bold; }
-  #swatches { display: flex; gap: 16px; }
-  .swatch { width: 48px; height: 48px; border-radius: 50%; border: 4px solid #fffbea; cursor: pointer; }
-  .swatch[aria-pressed="true"] { outline: 4px solid #1d1a2b; transform: scale(1.1); }
-  #activate-vr { width: 100%; padding: 32px; font: inherit; font-size: 56px; font-weight: bold;
-                 text-transform: uppercase; color: #1d1a2b; background: #ffd21f;
-                 border: 8px solid #1d1a2b; border-radius: 28px; box-shadow: 0 10px 0 0 #1d1a2b; cursor: pointer; }
-  #activate-vr:disabled { opacity: .6; cursor: wait; }
-  @media(max-width: 600px) { #menu { padding: 14px; } #bottom { gap: 12px; } #activate-vr { font-size: 30px; padding: 20px 12px; } #colors { flex-direction: column; gap: 8px; } .panel { font-size: 14px; } }
-  #activate-vr:active { transform: translateY(8px); box-shadow: none; }
+  #menu { position: fixed; inset: 0; overflow-y: auto; background: #000; }
+  .page { min-height: 100%; box-sizing: border-box; padding: clamp(16px, 3.5vh, 40px) 20px 36px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  h1 { margin: 0; line-height: 0; }
+  h1 img { width: min(92vw, 600px, 60vh); height: auto; }
+  .subtitle { margin: 6px 0 clamp(16px, 3vh, 28px); font-size: clamp(19px, 2.4vw, 25px); font-weight: 500; }
+  .buttons { width: min(100%, 440px); display: flex; flex-direction: column; gap: 14px; position: relative; z-index: 1; }
+  .button { display: block; box-sizing: border-box; width: 100%; border: 3px solid #fff; border-radius: 6px; cursor: pointer; text-decoration: none; text-align: center;
+    font-family: "Anton", Impact, "Arial Narrow Bold", sans-serif; font-weight: 400; letter-spacing: .02em; transition: background-color .12s, border-color .12s, color .12s, transform .08s; }
+  .play { padding: 12px 20px 14px; font-size: clamp(48px, 7vw, 68px); line-height: 1.1; background: #fff; color: #000; }
+  .spectate { padding: 8px 20px 10px; font-size: 27px; line-height: 1.2; background: #000; color: #fff; }
+  .button:hover:not(:disabled) { background: var(--violet); border-color: var(--violet); color: #fff; }
+  .button:active:not(:disabled) { transform: translateY(2px); }
+  .button:focus-visible, .swatch:focus-visible { outline: 3px solid var(--violet); outline-offset: 4px; }
+  .play:disabled { background: #2b2b31; border-color: #2b2b31; color: var(--quiet); cursor: wait; }
+  .note { margin: 14px 0 0; max-width: 34em; text-wrap: balance; color: var(--quiet); position: relative; z-index: 1; }
+  .note.loud { color: #fff; }
+  footer { margin-top: clamp(24px, 4vh, 64px); display: grid; gap: 18px; justify-items: center; max-width: 40em; color: var(--quiet); font-size: 16px; }
+  footer p { margin: 0; text-wrap: balance; }
+  #colors { display: flex; align-items: center; gap: 14px; color: #fff; }
+  #swatches { display: flex; gap: 12px; }
+  .swatch { width: 40px; height: 40px; border-radius: 50%; border: 3px solid #000; outline: 2px solid #55555e; cursor: pointer; padding: 0; }
+  .swatch[aria-pressed="true"] { outline: 3px solid #fff; }
+  @media (prefers-reduced-motion: reduce) { .button { transition: none; } }
 </style>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Comic+Neue:wght@400;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@400;500&display=swap">
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.js", "three/addons/loaders/FBXLoader.js": "./vendor/fbx-loader.js", "three/addons/loaders/OBJLoader.js": "./vendor/obj-loader.js", "three/addons/utils/SkeletonUtils.js": "./vendor/skeleton-utils.js" } }
 </script>
@@ -54,16 +62,20 @@
 <body>
 <div id="game"></div>
 <div id="menu">
-  <h1 class="panel">gronk</h1>
-  <div id="bottom">
-    <div id="colors" class="panel"><span>Monkey color</span><div id="swatches"></div></div>
-    <button id="activate-vr" type="button" disabled>Loading your monkey…</button>
-    <p id="loading" role="status" class="panel">Loading model and textures…</p>
-    <p id="no-vr" class="panel" hidden>VR isn't available here. Open this page in the Meta Quest Browser, in its own tab, then press the big button.</p>
-    <p class="panel">Push off the ground and walls with your hands to move, and swing down fast to jump.
-      Trigger curls your index finger, grip curls your other fingers, pressing A/B or X/Y folds your thumb. Right stick turns.
-      Allow the microphone and your monkey's mouth moves when you talk.</p>
-  </div>
+  <main class="page">
+    <h1><img src="./gronklogo.png" alt="GRONK" width="2037" height="772"></h1>
+    <p class="subtitle">Big arms. Bad ideas.</p>
+    <div class="buttons">
+      <button id="play" class="button play" type="button" disabled>Loading</button>
+      <a id="spectate" class="button spectate" href="./test.html" hidden>Spectate</a>
+    </div>
+    <p id="note" class="note" role="status" hidden></p>
+    <footer>
+      <div id="colors"><span id="colors-label">Your fur</span><div id="swatches" role="group" aria-labelledby="colors-label"></div></div>
+      <p>Push off the floor and walls with your hands to move. Swing down fast to jump. The right stick turns you.</p>
+      <p>If you allow the microphone, your gronk's mouth moves when you talk. Nothing is recorded or sent.</p>
+    </footer>
+  </main>
 </div>
 <script type="module" src="./scripts/main.js"></script>
 </body>
