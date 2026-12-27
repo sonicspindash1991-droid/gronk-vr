@@ -12,7 +12,10 @@ export const WALK = {
   AIR: 11,           // how much you can steer in the air
   GRAVITY: 12,
   JUMP: 5.4,         // take-off speed: about 1.2 m high
-  BOUNCE: 6.7,       // speed off a wall, split evenly between up and away from the wall
+  BOUNCE: 6.7,       // speed off a wall, split evenly between up and away from the wall. Looking up: all of it goes up
+  CLIMBS: 3,         // this many straight-up bounces, then you have to land first, so nobody climbs a wall forever
+  TIRED: 0.75,       // and each one is this much weaker than the one before
+  AGAIN: 0.25,       // seconds between two straight-up bounces
   WALL_REACH: 0.17,  // this close to a wall counts as "against" it
   NUMB: 0.22,        // after a bounce, steering is weak for this long, so you really leave the wall
   EARLY: 0.13,       // Space pressed this much too early still counts
@@ -23,7 +26,7 @@ const FLOOR = 0.6;   // how flat something must be to stand on it (1 = level, 0 
 const BALLS = [[WALK.EYES, TUNING.HEAD_RADIUS], [WALK.EYES - TUNING.TORSO_DROP, TUNING.TORSO_RADIUS]]; // head and body: [height, radius]
 const FEET = BALLS[1];
 
-export const createWalk = () => ({ early: 0, late: 0, numb: 0, normal: { x: 0, y: 1, z: 0 } });
+export const createWalk = () => ({ climbs: 0, rest: 0, early: 0, late: 0, numb: 0, normal: { x: 0, y: 1, z: 0 } });
 
 const ball = (pos, [height]) => ({ x: pos.x, y: pos.y + height, z: pos.z });
 const blocked = (pos, boxes) => BALLS.some((b) => overlaps(ball(pos, b), b[1], boxes));
@@ -69,13 +72,16 @@ function stepUp(from, dir, want, boxes) {
 
 // One frame. state is the player from createPlayer(); its pos is the spot on the floor under the eyes.
 // wish: where the keys point, { x, z } in the world, length 0 to 1. jump: Space was just pressed.
+// up: 0 = bounce off walls half up and half away, 1 = straight up.
 // Returns what happened: { jumped, bounced: null or the wall, landed: how hard (0 = no landing), climbed: metres stepped up or down }.
-export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn) {
+export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
   const dt = Math.min(Math.max(rawDt, 0.0001), 0.05), vel = state.vel, going = Math.hypot(wish.x, wish.z) > 0.01;
   const news = { jumped: false, bounced: null, landed: 0, climbed: 0 };
   walk.early = jump ? WALK.EARLY : walk.early - dt;
   walk.late = state.grounded ? WALK.LATE : walk.late - dt;
   walk.numb = Math.max(0, walk.numb - dt);
+  walk.rest = Math.max(0, walk.rest - dt);
+  if (state.grounded) walk.climbs = 0;
   const speed = Math.hypot(vel.x, vel.z);
   if (state.grounded) {
     const dx = wish.x * WALK.SPEED - vel.x, dz = wish.z * WALK.SPEED - vel.z, away = Math.hypot(dx, dz);
@@ -99,13 +105,16 @@ export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn) {
       news.jumped = true;
     } else {
       const wall = wallBeside(state.pos, boxes), into = wall ? vel.x * wall.n.x + vel.z * wall.n.z : 0;
-      if (wall && into < 1.2) { // 1.2: not already flying away from it
-        const each = WALK.BOUNCE * Math.SQRT1_2; // half up, half away; speed along the wall is kept
-        vel.x += wall.n.x * (each - into); vel.z += wall.n.z * (each - into);
+      const climbing = up > 0.3, able = !climbing || (walk.climbs < WALK.CLIMBS && !walk.rest);
+      if (wall && able && into < 1.2) { // 1.2: not already flying away from it
+        const angle = Math.PI / 4 * (1 + up), power = WALK.BOUNCE * (1 + (WALK.TIRED ** walk.climbs - 1) * up), away = Math.cos(angle) * power, keep = 1 - up;
+        vel.x = (vel.x - wall.n.x * into) * keep + wall.n.x * away; // speed along the wall is kept, unless you go straight up
+        vel.z = (vel.z - wall.n.z * into) * keep + wall.n.z * away;
         const flat = Math.hypot(vel.x, vel.z), most = TUNING.MAX_JUMP_SPEED; // bouncing from wall to wall cannot build up endless speed
         if (flat > most) { vel.x *= most / flat; vel.z *= most / flat; }
-        vel.y = each;
-        walk.numb = WALK.NUMB;
+        vel.y = Math.max(Math.sin(angle) * power, vel.y * up);
+        walk.numb = WALK.NUMB * keep;
+        if (climbing) { walk.climbs++; walk.rest = WALK.AGAIN; }
         news.bounced = wall;
       }
     }

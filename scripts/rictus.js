@@ -53,7 +53,7 @@ function idle(o, t) {
   }
 }
 // ================= 2. Walk =================
-const WALK = { REACH: 0.33, DOWN: 0.6 };
+const WALK = { REACH: 0.33, DOWN: 0.6 }, WALK_LATE = 0.5, RUN_LATE = 0.3; // LATE: how far his right hand is ahead of his left in the cycle
 export const WALK_STRIDE = (2 * WALK.REACH) / WALK.DOWN; // metres in one full cycle, so the hands never slide
 // One arm's part of a step. u: 0-1 through the cycle. Returns [z, lift, heel]: heel = how far the wrist has rolled up onto the claws.
 function step(u, { REACH, DOWN }, lift) {
@@ -67,7 +67,7 @@ function walk(o, cycle, t) {
   head(o, 0.1 + 0.05 * sin(a * 2 + 1), -0.1 * sin(a) + 0.28 * sin(t * 0.7), 0.13 * sin(a + 1.2), 0.12 + 0.05 * sin(t * 2));
   o[10] = 1;
   for (const i of [0, 1]) {
-    const u = (cycle + i * 0.5) % 1, [z, lift, heel] = step(u, WALK, 0.17);
+    const u = (cycle + i * WALK_LATE) % 1, [z, lift, heel] = step(u, WALK, 0.17);
     hand(o, i, [0.38, PALM + lift + heel * 0.13, z + 0.12], [0.12, -0.08 - heel * 0.85, 1 - heel * 0.35], [0, -1, -0.1 - heel * 0.8], 0.1 + heel * 0.2);
   }
 }
@@ -81,7 +81,7 @@ function run(o, cycle, t) {
   head(o, -0.1 - 0.12 * sin(a + 0.6), -0.1 * sin(a + 0.4), 0.16 * sin(a * 0.5 + t), 0.62 + 0.3 * sin(a + 2.4));
   o[10] = 1;
   for (const i of [0, 1]) {
-    const u = (cycle + i * 0.3) % 1, [z, lift, heel] = step(u, RUN, 0.3);
+    const u = (cycle + i * RUN_LATE) % 1, [z, lift, heel] = step(u, RUN, 0.3);
     hand(o, i, [0.36, PALM + lift + heel * 0.16, z + 0.16], [0.1, -0.05 - heel * 1.1, 1 - heel * 0.6], [0, -1, -0.05 - heel], 0.05 + (lift > 0.02 ? 0.45 * heel : heel * 0.25));
   }
 }
@@ -220,10 +220,9 @@ class Rig {
 }
 
 // ================= Sounds =================
-const SOUNDS = ["rictus_sound.wav", "basic_kill_1.wav", "basic_kill_2.wav", "basic_kill_3.wav", "basic_impact.wav"];
-// A kill plays two sounds at once: a kill sound, and basic_impact.wav quietly with it. SKIP: the silence at its start, so both hit together.
-// KILL_LOUD * 0.95 + IMPACT.LOUD * 0.6 should stay near 1, or it crackles.
-const KILL_LOUD = 0.84, IMPACT = { LOUD: 0.33, SKIP: 0.045 };
+const SOUNDS = ["rictus_sound.wav", "basic_kill_1.wav", "basic_kill_2.wav", "basic_kill_3.wav", "rictus_step.wav"];
+// His footstep is one sound, played higher for his left hand and lower for his right.
+const STEP = { PITCH: [1.07, 0.9], WALK: 0.36, RUN: 0.52 }; // WALK, RUN: how loud (while running two steps overlap: much more would crackle)
 // context(): the page's AudioContext, or null while the browser does not allow sound yet.
 function createSounds(context) {
   const files = new Map(SOUNDS.map((name) => [name, retry(async () => {
@@ -239,16 +238,16 @@ function createSounds(context) {
   let warm = null;
   return {
     warm() { const ctx = context(); if (ctx && warm !== ctx) { warm = ctx; for (const name of SOUNDS) void decode(name, ctx).catch(() => {}); } },
-    async play(name, at, { LOUD = 1, SKIP = 0 } = {}) {
+    async play(name, at, { loud: LOUD = 1, pitch = 1 } = {}) {
       const ctx = context(), loud = volume("monster");
       if (!ctx || !loud) return;
       const buffer = await decode(name, ctx).catch(() => null);
       if (!buffer) return;
       const source = ctx.createBufferSource(), gain = ctx.createGain(), panner = new PannerNode(ctx, { panningModel: "HRTF", distanceModel: "inverse", refDistance: 3, rolloffFactor: 1, maxDistance: 80, positionX: at.x, positionY: at.y, positionZ: at.z });
-      source.buffer = buffer; gain.gain.value = loud * LOUD;
+      source.buffer = buffer; source.playbackRate.value = pitch; gain.gain.value = loud * LOUD;
       source.connect(gain).connect(panner).connect(ctx.destination);
       source.onended = () => panner.disconnect();
-      source.start(0, SKIP);
+      source.start();
     }
   };
 }
@@ -292,7 +291,12 @@ export async function createRictus(scene, { gateOpen, context, onCatch = () => {
     if (self.state === "notice") return notice(o, t);
     const running = self.state === "run", goes = running ? self.speed > 0.35 : self.state === "walk" && self.speed > 0.12;
     if (goes !== moving) { moving = goes; before.set(pose); mix = 0; mixTime = 0.22; }
+    const was = cycle;
     cycle += stride / (running ? RUN_STRIDE : WALK_STRIDE);
+    if (goes) for (const i of [0, 1]) { // a hand comes down each time its own part of the cycle starts again
+      const late = i * (running ? RUN_LATE : WALK_LATE);
+      if (Math.floor(cycle + late) > Math.floor(was + late)) void sounds.play("rictus_step.wav", { x: self.x, y: self.y + 0.1, z: self.z }, { loud: running ? STEP.RUN : STEP.WALK, pitch: STEP.PITCH[i] });
+    }
     if (goes) running ? run(o, cycle, clock) : walk(o, cycle, clock);
     else { idle(o, running ? clock * 1.6 : clock); if (running) { o[9] = 0.45 + 0.25 * sin(clock * 9); o[7] *= 0.3; } } // run, but standing: you are out of reach
   }
@@ -319,8 +323,7 @@ export async function createRictus(scene, { gateOpen, context, onCatch = () => {
       }
       if (self.state === "kill" && !bitten && self.time >= KILL.BITE) {
         bitten = true;
-        void sounds.play(`basic_kill_${self.variant + 1}.wav`, mouthAt(), { LOUD: KILL_LOUD });
-        void sounds.play("basic_impact.wav", mouthAt(), IMPACT);
+        void sounds.play(`basic_kill_${self.variant + 1}.wav`, mouthAt());
         blood.splash(toWorld(new THREE.Vector3(0, 0.75, 0.5)), nav.floor(self.x + sin(self.yaw) * 0.5, self.y, self.z + cos(self.yaw) * 0.5) ?? self.y);
       }
       blood.update(dt);

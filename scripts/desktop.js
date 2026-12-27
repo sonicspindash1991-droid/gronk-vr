@@ -12,6 +12,7 @@ const WAVE = 2.1;                // seconds
 const NOD = 0.55;                // the body hangs from the head, so the gronk nods less than you look up or down
 const AT_COMPUTER = { NEAR: 1.75, FOV: 44, TIME: 0.4, BACK: 0.76, UP: 0.13 }; // BACK, UP: where the view sits in front of the screen
 const RUN = { STRIDE: 2.1, DOWN: 0.42, FRONT: 0.62, LIFT: 0.26 }; // metres per full cycle, share of it a hand is on the floor, how far ahead it lands, how high it swings
+const LOOK_UP = [0.3, 0.62];     // looking up this far (radians) starts to turn a wall bounce upward; from the second number it goes straight up
 const PALM = 0.065;              // height of a resting hand above the floor
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -212,7 +213,7 @@ export function createDesktop({ canvas, computer, gates, onMenu }) {
       }
       const axis = (plus, minus) => Number(held.has(plus)) - Number(held.has(minus));
       const wish = tmp.set(axis("KeyD", "KeyA"), 0, axis("KeyS", "KeyW")).normalize().applyAxisAngle(UP, yaw);
-      const news = stepWalk(state, walk, wish, space, boxes, dt, SPAWN);
+      const news = stepWalk(state, walk, wish, space, boxes, dt, SPAWN, smooth(clamp((pitch - LOOK_UP[0]) / (LOOK_UP[1] - LOOK_UP[0]), 0, 1)));
       space = false;
       if (news.bounced) { bounce = 0.2; wall = news.bounced; dipSpeed -= 0.5; }
       if (news.jumped) dipSpeed += 0.35;
