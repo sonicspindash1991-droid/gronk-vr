@@ -17,6 +17,8 @@
   - Sliding gates: scripts/gates.js
   - Spectate (fly around the map on a computer): test.html
   - The computer (pages, keys): scripts/computer.js; the choices it saves: scripts/settings.js
+  - Voice chat: scripts/voice.js
+  - Online rooms: scripts/net.js; room size and send rate: scripts/netconfig.js; the rules: scripts/netcode.js
   - Prop models: models/ (made by tools/make_models.py; the game does not need tools/)
   - Movement feel and body collision: TUNING in scripts/locomotion.js
   - Arms, fingers, thumb and body tilt: the values at the top of scripts/monkey.js
@@ -73,7 +75,8 @@
     <footer>
       <div id="colors"><span id="colors-label">Your fur</span><div id="swatches" role="group" aria-labelledby="colors-label"></div></div>
       <p>Push off the floor and walls with your hands to move. Swing down fast to jump. The right stick turns you.</p>
-      <p>If you allow the microphone, your gronk's mouth moves when you talk. Nothing is recorded or sent.</p>
+      <p>If you allow the microphone, players in your online room can hear you, and your gronk's mouth moves when you talk. The game never records you. You can mute yourself on the computer's Voice page.</p>
+      <p>Voice chat connects players directly, so someone in your room could find out your internet (IP) address. Turn voice chat off before joining strangers if you don't want that.</p>
     </footer>
   </main>
 </div>
