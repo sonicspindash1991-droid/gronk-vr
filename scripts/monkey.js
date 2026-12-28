@@ -95,6 +95,7 @@ export class Monkey {
   // wounds: can it get visible damage (damage.js)? That needs a bigger shader, so only gronks that can be punched have it.
   constructor(template, color, size = 1.3, { wounds = false } = {}) {
     this.damage = wounds ? createDamage() : null;
+    this.armShift = [new THREE.Vector3(), new THREE.Vector3()];
     this.size = size;
     this.group = new THREE.Group();
     this.model = clone(template); // independent skeleton and morph targets per monkey
@@ -126,9 +127,13 @@ export class Monkey {
       for (const material of [mesh.material].flat()) {
       material.onBeforeCompile = shader => {
         shader.uniforms.armStretch = { value: stretches };
+        shader.uniforms.armShift = { value: this.armShift[mesh.name.endsWith("L") ? 0 : 1] };
+        shader.uniforms.armRoot = { value: mesh.skeleton.bones.findIndex(bone => bone.name.startsWith("shoulder_")) };
         shader.uniforms.armOrigins = { value: origins };
         shader.uniforms.armDirections = { value: directions };
         shader.vertexShader = `uniform float armStretch[${count}];
+uniform vec3 armShift; // the shoulder is pulled away from the body this far
+uniform int armRoot;
 uniform vec3 armOrigins[${count}];
 uniform vec3 armDirections[${count}];
 vec4 extendArm(vec4 p, float index) {
@@ -142,6 +147,7 @@ vec4 extendArm(vec4 p, float index) {
           skinned += boneMatY * extendArm(skinVertex, skinIndex.y) * skinWeight.y;
           skinned += boneMatZ * extendArm(skinVertex, skinIndex.z) * skinWeight.z;
           skinned += boneMatW * extendArm(skinVertex, skinIndex.w) * skinWeight.w;
+          skinned.xyz += armShift * dot(vec4(equal(ivec4(skinIndex), ivec4(armRoot))), skinWeight);
           transformed = (bindMatrixInverse * skinned).xyz;
         `);
       };
@@ -228,6 +234,11 @@ vec4 extendArm(vec4 p, float index) {
       if (HEAD_MESHES.includes(mesh.name)) mesh.visible = visible;
     }
   }
+  // For a piece of a corpse: which parts are still there.
+  show({ head, torso }) {
+    this.setHeadVisible(head);
+    for (const mesh of this.meshes) if (mesh.name === "Torso") mesh.visible = torso;
+  }
   // 0 = closed, 1 = wide open, written to the model's MouthOpen shape key.
   setMouth(open) {
     const amount = Math.max(0, Math.min(1, open));
@@ -255,6 +266,7 @@ vec4 extendArm(vec4 p, float index) {
     const along = new THREE.Vector3(0, 1, 0).applyQuaternion(current);
     this.setWorldQuaternion(bone, new THREE.Quaternion().setFromUnitVectors(along, direction).multiply(current));
   }
+  // pose.pull: how far somebody is pulling it apart, see solve() in hold.js. Left out = not at all.
   setPose(pose) {
     // Restore only the canonical joints; no mesh transforms, negative scales,
     // rebinding, or accumulated rotations are applied to skinned geometry.
@@ -274,6 +286,14 @@ vec4 extendArm(vec4 p, float index) {
     const eyesNow = head.localToWorld(this.eyeLocal.clone()); // measured before the body is moved
     this.group.position.copy(pose.headPos).sub(eyesNow);
     this.group.updateMatrixWorld(true);
+    const pull = this.damage && pose.pull?.k > 0 ? pose.pull : null;
+    this.damage?.stretch(pull, this.size);
+    this.armShift[0].set(0, 0, 0); this.armShift[1].set(0, 0, 0);
+    if (pull) {
+      const away = pull.v.clone().applyQuaternion(body);
+      if (pull.mode === 2) this.armShift[pull.side > 0 ? 1 : 0].copy(away);
+      this.setWorldPosition(head, head.getWorldPosition(new THREE.Vector3()).addScaledVector(away, pull.mode === 1 ? 1 : 0.5));
+    }
     for (let i = 0; i < 2; i++) {
       const suffix = i === 0 ? "L" : "R";
       const handPose = pose.hands[i];
@@ -284,7 +304,8 @@ vec4 extendArm(vec4 p, float index) {
       const upper = this.bones.get(`upperarm_${suffix}`);
       const lower = this.bones.get(`lowerarm_${suffix}`);
       const hand = this.bones.get(`hand_${suffix}`);
-      const shoulder = upper.getWorldPosition(new THREE.Vector3());
+      const shoulder = upper.getWorldPosition(new THREE.Vector3()).add(this.armShift[i]);
+      if (this.armShift[i].lengthSq() > 0) this.setWorldPosition(upper, shoulder);
       const offset = handPose.pos.clone().sub(shoulder);
       const distance = Math.max(0.001, offset.length());
       const dir = offset.divideScalar(distance);

@@ -1,7 +1,7 @@
 // Sliding gates: touch a green button to open the gate, touch it again to close it.
 import { GATES, placeGate } from "./map.js";
 import { volume } from "./settings.js";
-import assets from "./assets.js";
+import { playSound } from "./sound.js";
 
 const TRAVEL_TIME = 1.1;   // seconds to slide all the way (dooropen.wav slams at this moment: see TRAVEL in tools/make_sounds.py)
 const REACH = 0.13;        // how close a hand must be to press a button
@@ -40,15 +40,9 @@ export function createGates() {
 
 // Plays the button and door sounds. Give it what update() returned.
 export function createGateSounds() {
-  const [button, door] = ["doorbutton.wav", "dooropen.wav"].map((name) => { const a = new Audio(assets[name]); a.preload = "auto"; return a; });
-  const play = (sound, from) => {
-    sound.volume = volume("doors");
-    if (!sound.volume) return;
-    sound.currentTime = from;
-    sound.play().catch(() => {});
-  };
+  let door = null; // one door sound at a time
   return ({ pressed, moving }) => {
-    if (pressed) play(button, 0);
-    if (moving !== null) play(door, moving * TRAVEL_TIME); // turned round halfway: skip ahead, so the slam still lands when it stops
+    if (pressed) playSound("doorbutton.wav", { volume: volume("doors") });
+    if (moving !== null) { door?.stop(); door = playSound("dooropen.wav", { volume: volume("doors"), from: moving * TRAVEL_TIME }); } // turned round halfway: skip ahead, so the slam still lands when it stops
   };
 }

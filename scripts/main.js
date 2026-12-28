@@ -33,6 +33,7 @@ const busy = (on) => { play.disabled = vr.disabled = on; };
 
 // The microphone is for voice chat and the monkey's mouth. You can play without it.
 async function playPC() {
+  game.unlockSound(); // first of all: the browser only allows it right after a press
   busy(true);
   try {
     if (await game.micNeedsPrompt()) say("Your browser is asking about the microphone. Allow it to talk to friends, or block it to play without.", true);
@@ -44,6 +45,7 @@ async function playPC() {
   }
 }
 async function playVR() {
+  game.unlockSound();
   busy(true);
   const supported = await vrReady;
   try {

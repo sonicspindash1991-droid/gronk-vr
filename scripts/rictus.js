@@ -9,6 +9,7 @@ import { createNav } from "./nav.js";
 import { createBlood } from "./blood.js";
 import { createBrain, isSafe, KILL, RICTUS } from "./rictus_brain.js";
 import { volume } from "./settings.js";
+import { playSound } from "./sound.js";
 import { retry } from "./retry.js";
 import assets from "./assets.js";
 
@@ -223,36 +224,10 @@ class Rig {
 }
 
 // ================= Sounds =================
-const SOUNDS = ["rictus_sound.wav", "basic_kill_1.wav", "basic_kill_2.wav", "basic_kill_3.wav", "rictus_step.wav", "punch.wav"];
 // His footstep is one sound, played higher for his left hand and lower for his right.
 const STEP = { PITCH: [1.07, 0.9], WALK: 0.36, RUN: 0.52 }; // WALK, RUN: how loud (while running two steps overlap: much more would crackle)
-// context(): the page's AudioContext, or null while the browser does not allow sound yet.
-function createSounds(context) {
-  const files = new Map(SOUNDS.map((name) => [name, retry(async () => {
-    const answer = await fetch(assets[name]);
-    if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
-    return answer.arrayBuffer();
-  }).catch((error) => { console.warn("Rictus sound:", error); return null; })]));
-  const ready = new Map();
-  async function decode(name, ctx) {
-    if (!ready.has(name)) { const file = await files.get(name); ready.set(name, file && await ctx.decodeAudioData(file.slice(0))); }
-    return ready.get(name);
-  }
-  let warm = null;
-  return {
-    warm() { const ctx = context(); if (ctx && warm !== ctx) { warm = ctx; for (const name of SOUNDS) void decode(name, ctx).catch(() => {}); } },
-    async play(name, at, { loud: LOUD = 1, pitch = 1 } = {}) {
-      const ctx = context(), loud = volume("monster");
-      if (!ctx || !loud) return;
-      const buffer = await decode(name, ctx).catch(() => null);
-      if (!buffer) return;
-      const source = ctx.createBufferSource(), gain = ctx.createGain(), panner = new PannerNode(ctx, { panningModel: "HRTF", distanceModel: "inverse", refDistance: 3, rolloffFactor: 1, maxDistance: 80, positionX: at.x, positionY: at.y, positionZ: at.z });
-      source.buffer = buffer; source.playbackRate.value = pitch; gain.gain.value = loud * LOUD;
-      source.connect(gain).connect(panner).connect(ctx.destination);
-      source.onended = () => panner.disconnect();
-      source.start();
-    }
-  };
+function createSounds() {
+  return { play(name, at, { loud = 1, pitch = 1 } = {}) { playSound(name, { at: { x: at.x, y: at.y, z: at.z }, pitch, volume: volume("monster") * loud }); } };
 }
 
 // Where the listener is. The game does this in voice.js; this one is for test.html.
@@ -273,10 +248,10 @@ export async function loadRictus() {
 }
 
 // ================= Everything together =================
-// gateOpen(i): is gate i open? context(): see createSounds. onCatch(id): he has just grabbed somebody.
+// gateOpen(i): is gate i open? onCatch(id): he has just grabbed somebody.
 // model: what loadRictus() returned, or the promise of it.
-export async function createRictus(scene, { model, gateOpen, context, onCatch = () => {}, onState = () => {} }) {
-  const rig = new Rig(clone(await model)), sounds = createSounds(context), nav = createNav(RICTUS.HOME, isSafe), blood = createBlood(scene, nav);
+export async function createRictus(scene, { model, gateOpen, onCatch = () => {}, onState = () => {} }) {
+  const rig = new Rig(clone(await model)), sounds = createSounds(), nav = createNav(RICTUS.HOME, isSafe), blood = createBlood(scene, nav);
   scene.add(rig.group);
 
   const pose = new Float32Array(SIZE), target = new Float32Array(SIZE), before = new Float32Array(SIZE);
@@ -324,7 +299,6 @@ export async function createRictus(scene, { model, gateOpen, context, onCatch = 
     update(dt, gronks, lead = true, visible = true, audible = true) {
       heard = audible;
       clock += dt;
-      sounds.warm();
       if (lead) brain.update(dt, gronks); else brain.follow(dt);
       prey = gronks.find((g) => g.id === self.target) ?? null;
       if (waiting) { // just grabbed somebody: remember where they were, seen from him

@@ -95,7 +95,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
     if (mode === "computer") { typeKey(event); return; }
     if (loose && event.key === "Escape" && !event.repeat) { setPaused(!paused); return; }
     if (paused || !playing) return;
-    if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) held.add(event.code);
+    if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "KeyT"].includes(event.code)) held.add(event.code);
     else if (event.code === "Space") { if (!event.repeat) space = true; }
     else if (event.code === "KeyE") { if (!event.repeat) use = true; }
     else if (event.code === "KeyF") { if (!event.repeat) click = true; } // the same as a click
@@ -170,12 +170,15 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
       return { hand: jab.hand };
     },
     // On the floor after a punch: you can only look around.
-    stunned(dt) {
+    // tipped: also let the view fall back.
+    stunned(dt, tipped = true) {
       if (mode === "computer") leaveComputer();
       space = use = click = swing = false; push = jab = null; wave = 0;
       show(prompt, false);
-      pitch *= Math.exp(-dt * 5);
+      if (tipped) pitch *= Math.exp(-dt * 5);
     },
+    // Which cheese pull is being asked for: 1 = the head (R), 2 = in half (T), or null.
+    get pulling() { return mode !== "play" || paused ? null : held.has("KeyR") ? 1 : held.has("KeyT") ? 2 : null; },
     start() {
       mode = "play"; pitch = 0; playing = false;
       show(hud, true); show(prompt, false); show(typing, false); show(controls, false);
@@ -220,7 +223,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
     press(state, yaw, dt) {
       const free = mode === "play" && playing && !paused && !push, grab = free ? offer(forward(yaw)) : null, found = free && !grab ? target(state, yaw) : null;
       show(prompt, Boolean(found || grab));
-      const words = ` ${grab === "grab" ? `to Grab${canStrike(forward(yaw)) ? ", right-click to Punch" : ""}` : grab === "throw" ? "to Throw" : found === "computer" ? "to Interact" : found?.words}`, key = grab ? "Click" : "E";
+      const words = ` ${grab === "grab" ? `to Grab${canStrike(forward(yaw)) ? ", right-click to Punch" : ""}` : grab === "throw" ? "to Throw, hold R or T to pull apart" : found === "computer" ? "to Interact" : found?.words}`, key = grab ? "Click" : "E";
       if ((found || grab) && (prompt.lastChild.textContent !== words || prompt.firstChild.textContent !== key)) { prompt.lastChild.textContent = words; prompt.firstChild.textContent = key; }
       if (use && found === "computer") useComputer();
       else if (use && found) push = { spot: found.spot, time: 0, done: false };
@@ -303,9 +306,9 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
           spot.lerp(tmp, smooth(clamp(bounce / 0.12, 0, 1)));
           touching = bounce > 0.08;
         }
-        if (carry > 0.01 && i === 1) { // held out in front, a little higher or lower with the eyes
+        if ((holding || carry > 0.01) && i === 1) { // held out in front, a little higher or lower with the eyes
           tmp.set(0.16, -0.12, -0.68).multiplyScalar(Z).applyEuler(euler.set(clamp(pitch, -0.5, 0.7), yaw, 0)).add(headPos);
-          spot.lerp(tmp, carry); hand.quat.slerp(turn.setFromEuler(euler.set(clamp(pitch, -0.5, 0.7), yaw, 0)), carry);
+          spot.lerp(tmp, carry); hand.quat.slerp(turn.setFromEuler(euler.set(clamp(pitch, -0.5, 0.7), yaw, 0)), holding ? 1 : carry); // turned at once, so whoever is held does not swing round
           touching = false; curl += (0.55 - curl) * carry;
         }
         if (jab?.hand === i) { // a closed fist, straight to where you look

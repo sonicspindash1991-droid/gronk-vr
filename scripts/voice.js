@@ -4,6 +4,7 @@
 import { NET } from "./netconfig.js";
 import { settings, volume } from "./settings.js";
 import { createPitch } from "./pitch.js";
+import { unlockSound } from "./sound.js";
 
 const HEAR = { refDistance: 1.6, rolloffFactor: 1.1, maxDistance: 60 }; // full loudness up to refDistance metres, then fading
 const GATHER_TIME = 1500;   // ms to look for ways to reach the other player before sending what was found
@@ -162,13 +163,13 @@ export function createVoice({ id, send, onStatus = () => {} }) {
     status, receive, apply,
     // Browsers only allow sound after a press, so call this from the Play button.
     unlock() {
-      if (!context) {
-        context = new (window.AudioContext || window.webkitAudioContext)();
+      const now = unlockSound();
+      if (context !== now) {
+        context = now;
         out = context.createGain();
         out.gain.value = volume("voices");
         out.connect(context.destination);
       }
-      void context.resume();
       return context;
     },
     // track: the microphone. A copy is sent, so muting it here does not stop the monkey's mouth.

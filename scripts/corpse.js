@@ -1,0 +1,226 @@
+// What stays behind of a gronk that died in SANDBOX: a limp body that falls over and lies there, whole or in pieces.
+// It stays until that player dies again, or for LASTS seconds. Every player's game lets it fall by itself.
+import * as THREE from "three";
+import { MAP_BOXES } from "./map.js";
+import { depenetrate } from "./locomotion.js";
+import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
+import { SHOULDERS, hangFrom, limpHand } from "./hold.js";
+
+export const LASTS = 120;       // seconds
+const GRAVITY = 9.8, STEP = 1 / 80, ARM = 0.4, NEAR = 2.5;
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const a = V(), b = V(), c = V(), n = V(), q = new THREE.Quaternion(), m1 = new THREE.Matrix4(), m2 = new THREE.Matrix4();
+
+// The balls a piece falls with: [x, y, z, radius], measured from the eyes. The first three also say how it is turned.
+const TORSO = [[-0.09, -0.26, 0.117, 0.1], [0.09, -0.26, 0.117, 0.1], [0, -0.45, 0.117, 0.108]];
+const HALF = (s) => [[s * 0.075, -0.24, 0.075, 0.062], [s * 0.075, -0.24, 0.16, 0.062], [s * 0.075, -0.48, 0.117, 0.068]];
+const SKULL = [[0, 0.09, 0.117, 0.09], [-0.075, -0.03, 0.06, 0.09], [0.075, -0.03, 0.06, 0.09], [0, -0.03, 0.19, 0.09]];
+const SHAPES = { whole: [...TORSO, [0, 0.02, 0.115, 0.16]], body: TORSO, head: SKULL, left: HALF(-1), right: HALF(1) };
+// Which pieces there are: mode 0 = whole, 1 = the head came off, 2 = torn in half. side: the side that was pulled away.
+const piecesOf = (mode, side) => (mode === 1 ? ["body", "head"] : mode === 2 ? [side > 0 ? "left" : "right", side > 0 ? "right" : "left", "head"] : ["whole"]);
+
+// Bits of bone that stick out where it was torn.
+function bones(kind) {
+  const parts = [], knob = (x, y, z, sx, sy, sz) => parts.push(new THREE.SphereGeometry(1, 9, 7).scale(sx, sy, sz).translate(x, y, z));
+  if (kind === "head") for (let i = 0; i < 3; i++) knob(0.004 * i, -0.135 - i * 0.03, 0.117 + 0.006 * i, 0.024 - i * 0.002, 0.013, 0.022 - i * 0.002);
+  else if (kind === "body") for (let i = 0; i < 2; i++) knob(0, -0.118 + i * 0.027, 0.117, 0.025, 0.013, 0.023);
+  else {
+    const s = kind === "left" ? 1 : -1; // the torn side faces the other half
+    for (let i = 0; i < 4; i++) for (const z of [0.045, 0.185]) { const y = -0.2 - i * 0.05; parts.push(new THREE.CapsuleGeometry(0.009, 0.05, 3, 7).rotateZ(Math.PI / 2 + (i % 2 ? 0.25 : -0.2)).translate(s * (0.02 + (i % 3) * 0.006), y, z)); }
+    if (kind === "left") for (let i = 0; i < 9; i++) knob(s * 0.012, -0.17 - i * 0.035, 0.16, 0.022, 0.014, 0.02);
+  }
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
+}
+const boneShapes = new Map();
+let boneSkin = null;
+function boneMesh(kind) {
+  if (!boneShapes.has(kind)) boneShapes.set(kind, bones(kind));
+  boneSkin ??= new THREE.MeshPhongMaterial({ color: "#a3806a", specular: "#2a1a1a", shininess: 30 });
+  return new THREE.Mesh(boneShapes.get(kind), boneSkin);
+}
+
+class Piece {
+  constructor(kind, monkey, scene) {
+    Object.assign(this, { kind, monkey, scene, shape: SHAPES[kind], hold: null, awake: true, still: 0, rest: 0, boxes: null, boxesAt: null });
+    this.points = this.shape.map(() => ({ now: V(), old: V() }));
+    this.arms = [0, 1].map((i) => (kind === "head" || (kind === "left" && i === 1) || (kind === "right" && i === 0) ? null : { now: V(), old: V() }));
+    this.pairs = [];
+    this.shape.forEach((p, i) => this.shape.forEach((r, k) => { if (k > i) this.pairs.push([i, k, Math.hypot(p[0] - r[0], p[1] - r[1], p[2] - r[2])]); }));
+    this.pose = { headPos: V(), headQuat: new THREE.Quaternion(), hands: this.arms.map((arm) => arm && { pos: V(), quat: new THREE.Quaternion(), curls: [0.2, 0.25, 0.3] }) };
+    this.middle = this.shape.reduce((sum, p) => sum.add(a.set(p[0], p[1], p[2])), V()).divideScalar(this.shape.length);
+    this.bones = kind === "whole" ? null : boneMesh(kind);
+    scene.add(monkey.group);
+    if (this.bones) scene.add(this.bones);
+    monkey.show({ head: kind === "whole" || kind === "head", torso: kind !== "head" });
+    monkey.damage?.tear(kind);
+  }
+  // Puts it somewhere at once. v: how fast it moves, spin: around which axis it turns (radians per second).
+  place(pos, quat, v = V(), spin = null, hands = null) {
+    this.points.forEach((p, i) => {
+      a.fromArray(this.shape[i]).applyQuaternion(quat);
+      p.now.copy(a).add(pos);
+      b.copy(v); if (spin) b.add(c.crossVectors(spin, a));
+      p.old.copy(p.now).addScaledVector(b, -STEP);
+    });
+    this.arms.forEach((arm, i) => {
+      if (!arm) return;
+      if (hands?.[i]) arm.now.copy(hands[i]); else if (hands !== undefined && !arm.set) arm.now.copy(SHOULDERS[i]).add(a.set(i ? 0.1 : -0.1, -0.34, -0.05)).applyQuaternion(quat).add(pos);
+      arm.set = true;
+      arm.old.copy(arm.now).addScaledVector(v, -STEP);
+    });
+    this.pose.headPos.copy(pos); this.pose.headQuat.copy(quat);
+    this.awake = true; this.still = this.rest = 0;
+  }
+  // The turn and place that fit the balls.
+  frame() {
+    const basis = (p0, p1, p2, out) => { a.subVectors(p1, p0).normalize(); b.subVectors(p2, p0); n.crossVectors(a, b).normalize(); return out.makeBasis(a, c.crossVectors(n, a), n); };
+    const [p, r, s] = this.points, rest = this.shape.map((x) => V(x[0], x[1], x[2]));
+    basis(rest[0], rest[1], rest[2], m1); basis(p.now, r.now, s.now, m2);
+    this.pose.headQuat.setFromRotationMatrix(m2.multiply(m1.transpose()));
+    a.set(0, 0, 0); for (const x of this.points) a.add(x.now); a.divideScalar(this.points.length);
+    this.pose.headPos.copy(a).sub(b.copy(this.middle).applyQuaternion(this.pose.headQuat));
+  }
+  step() {
+    const g = GRAVITY * STEP * STEP, fall = (p) => { a.subVectors(p.now, p.old).multiplyScalar(0.996); if (a.length() > 12 * STEP) a.setLength(12 * STEP); p.old.copy(p.now); p.now.add(a); p.now.y -= g; };
+    for (const p of this.points) fall(p);
+    for (let k = 0; k < 6; k++) for (const [i, j, far] of this.pairs) {
+      const p = this.points[i].now, r = this.points[j].now;
+      a.subVectors(r, p); const now = a.length() || 1; a.multiplyScalar((now - far) / now / 2);
+      p.add(a); r.sub(a);
+    }
+    const bump = (p, radius) => {
+      const out = depenetrate(p.now, radius, this.boxes);
+      if (!out.normals.length) return;
+      p.now.set(out.pos.x, out.pos.y, out.pos.z);
+      a.subVectors(p.now, p.old);
+      for (const w of out.normals) { const into = a.x * w.x + a.y * w.y + a.z * w.z; a.x -= w.x * into; a.y -= w.y * into; a.z -= w.z * into; }
+      p.old.copy(p.now).addScaledVector(a, -0.72); // slides on, but not far
+    };
+    this.points.forEach((p, i) => bump(p, this.shape[i][3]));
+    this.frame();
+    this.arms.forEach((arm, i) => {
+      if (!arm) return;
+      fall(arm);
+      b.copy(SHOULDERS[i]).applyQuaternion(this.pose.headQuat).add(this.pose.headPos);
+      a.subVectors(arm.now, b);
+      if (a.length() > ARM) arm.now.copy(b).add(a.setLength(ARM)); else if (a.length() < 0.2) arm.now.copy(b).add(a.setLength(0.2));
+      bump(arm, 0.05);
+    });
+  }
+  draw() {
+    this.pose.hands.forEach((hand, i) => { if (hand) limpHand(hand, this.arms[i].now, b.copy(SHOULDERS[i]).applyQuaternion(this.pose.headQuat).add(this.pose.headPos)); });
+    this.monkey.setPose(this.pose);
+    if (this.bones) { this.bones.position.copy(this.pose.headPos); this.bones.quaternion.copy(this.pose.headQuat); }
+  }
+  update(dt, handsOf) {
+    if (this.hold) { // still in the hand that tore it off
+      const hand = handsOf(this.hold.by)?.[this.hold.hand];
+      if (!hand || (this.hold.time += dt) > 22) { this.hold = null; this.awake = true; this.still = this.rest = 0; }
+      else {
+        const { pos, quat } = hangFrom(this.hold.grip, hand), k = 1 - Math.exp(-dt * 18), arms = this.arms.map((arm) => arm?.now.clone() ?? null), old = this.arms.map((arm) => arm?.old.clone() ?? null);
+        pos.lerpVectors(this.pose.headPos, pos, k); quat.slerpQuaternions(this.pose.headQuat, quat, k);
+        this.place(pos, quat, undefined, null, arms);
+        this.arms.forEach((arm, i) => { if (arm) arm.old.copy(old[i]); });
+        for (let t = 0; t < dt; t += STEP) this.arms.forEach((arm, i) => { // only the arms swing
+          if (!arm) return;
+          a.subVectors(arm.now, arm.old).multiplyScalar(0.97); if (a.length() > 9 * STEP) a.setLength(9 * STEP);
+          arm.old.copy(arm.now); arm.now.add(a); arm.now.y -= GRAVITY * STEP * STEP;
+          b.copy(SHOULDERS[i]).applyQuaternion(quat).add(pos); a.subVectors(arm.now, b);
+          if (a.length() > ARM) arm.now.copy(b).add(a.setLength(ARM));
+        });
+        this.draw();
+        return;
+      }
+    }
+    if (!this.awake) return;
+    const at = this.pose.headPos;
+    if (!this.boxesAt || this.boxesAt.distanceTo(at) > 0.8) {
+      this.boxesAt = at.clone();
+      this.boxes = MAP_BOXES.filter((x) => at.x > x.min.x - NEAR && at.x < x.max.x + NEAR && at.y > x.min.y - NEAR && at.y < x.max.y + NEAR && at.z > x.min.z - NEAR && at.z < x.max.z + NEAR);
+    }
+    this.rest += Math.min(dt, 0.1);
+    while (this.rest > STEP) {
+      this.rest -= STEP;
+      this.step();
+      const fast = Math.max(...[...this.points, ...this.arms.filter(Boolean)].map((p) => p.now.distanceTo(p.old))) / STEP;
+      this.still = fast < 0.12 ? this.still + STEP : 0;
+      if (this.still > 0.6) { this.awake = false; break; } // it lies still: nothing to work out any more
+    }
+    this.draw();
+  }
+  remove() {
+    this.scene.remove(this.monkey.group);
+    if (this.bones) this.scene.remove(this.bones);
+    for (const mesh of this.monkey.meshes) for (const material of [mesh.material].flat()) material.dispose();
+  }
+}
+
+// makeBody(color): a new gronk that can show wounds. handsOf(id): the hands of a player, to hang the pieces from.
+export function createCorpses({ scene, makeBody, handsOf }) {
+  const all = new Map(); // player id -> { pieces, color, mode, side, wounds, age }
+  function remove(id) { all.get(id)?.pieces.forEach((p) => p.remove()); all.delete(id); }
+  const good = (list, count, most) => Array.isArray(list) && list.length === count && list.every((v) => Number.isFinite(v) && Math.abs(v) < most);
+  // From a message: { p: eyes, q: turn, v: speed }, or null when it makes no sense.
+  function read(start) {
+    if (!start || !good(start.p, 3, 500) || !good(start.q, 4, 1.1) || !good(start.v ?? [0, 0, 0], 3, 40) || Math.hypot(...start.q) < 0.5) return null;
+    return { pos: V(...start.p), quat: new THREE.Quaternion(...start.q).normalize(), v: V(...(start.v ?? [0, 0, 0])) };
+  }
+  return {
+    all, remove, read,
+    clear() { for (const id of [...all.keys()]) remove(id); },
+    // starts: where every piece begins; one is enough for all. hands: where the hands were, or null.
+    // hold: null, or { by, hands: [which hand has piece 0, piece 1], grips }: the pieces stay in the hands that tore them off.
+    add(id, { color, wounds = [], mode = 0, side = 1, starts, hold = null, hands = null, age = 0 }) {
+      const first = read(starts[0]);
+      remove(id); // only one for each player
+      if (!first) return;
+      const kinds = piecesOf(mode, side), pieces = kinds.map((kind) => new Piece(kind, makeBody(color), scene));
+      pieces.forEach((piece, i) => {
+        piece.monkey.damage?.set(wounds);
+        const start = read(starts[i]) ?? first, apart = V();
+        if (!starts[i] && mode) { // they come apart a little
+          if (piece.kind === "head") apart.set(0, mode === 1 ? 0.3 : 0.06, 0); else if (mode === 2) apart.set(piece.kind === "left" ? -0.12 : 0.12, 0, 0);
+        }
+        const v = start.v.clone().add(a.copy(apart).multiplyScalar(4).applyQuaternion(start.quat)), speed = start.v.length();
+        piece.place(apart.applyQuaternion(start.quat).add(start.pos), start.quat, v, speed > 0.5 ? V(start.v.z, 0, -start.v.x).multiplyScalar(1.2 + Math.random()) : V(Math.random() - 0.5, 0, Math.random() - 0.5), hands);
+        if (hold && i < 2 && hold.grips[hold.hands[i]]) piece.hold = { by: hold.by, hand: hold.hands[i], grip: hold.grips[hold.hands[i]], time: 0 };
+        piece.draw();
+      });
+      all.set(id, { pieces, color, mode, side, wounds, age });
+    },
+    // A hand lets a piece go. Returns where it is, to tell the others.
+    release(id, i, v) {
+      const piece = all.get(id)?.pieces[i];
+      if (!piece?.hold) return null;
+      piece.hold = null;
+      const { headPos: p, headQuat: r } = piece.pose, speed = V(v.x, v.y, v.z);
+      piece.place(p.clone(), r.clone(), speed, V(speed.z, 0, -speed.x), piece.arms.map((arm) => arm?.now.clone() ?? null));
+      const round = (l) => l.map((x) => Math.round(x * 1000) / 1000);
+      return { p: round(p.toArray()), q: round(r.toArray()), v: round(speed.toArray()) };
+    },
+    // Somebody else let a piece go.
+    dropped(id, i, start) {
+      const piece = all.get(id)?.pieces[i], from = read(start);
+      if (!piece || !from) return;
+      piece.hold = null;
+      piece.place(from.pos, from.quat, from.v, V(from.v.z, 0, -from.v.x), piece.arms.map((arm) => arm?.now.clone() ?? null));
+    },
+    // For somebody who comes in later.
+    pack(id) {
+      const corpse = all.get(id), round = (l) => l.map((x) => Math.round(x * 1000) / 1000);
+      return corpse && { m: corpse.mode, s: corpse.side, a: Math.round(corpse.age), r: corpse.pieces.map(({ pose }) => ({ p: round(pose.headPos.toArray()), q: round(pose.headQuat.toArray()) })) };
+    },
+    // eyes, front: where the player looks from, so nothing behind their back is drawn. here: is the player on this map?
+    update(dt, eyes, front, here) {
+      for (const [id, corpse] of [...all]) {
+        if ((corpse.age += dt) > LASTS) { remove(id); continue; }
+        for (const piece of corpse.pieces) {
+          piece.update(dt, handsOf);
+          a.subVectors(piece.pose.headPos, eyes);
+          const far = a.length(), seen = here && (far < 1.6 || a.dot(front) > -0.15 * far);
+          piece.monkey.group.visible = seen; if (piece.bones) piece.bones.visible = seen;
+        }
+      }
+    }
+  };
+}

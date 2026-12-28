@@ -67,14 +67,15 @@ export function createBlood(scene, nav) {
 
   return {
     list,
-    // at: a spot in front of the wall, normal: which way the wall faces.
+    // at: a spot in front of the wall or under the ceiling, normal: which way that faces. The floor gets a puddle instead, see splash().
     wall(at, normal) {
+      if (normal.y > 0.6) return;
       const mark = new THREE.Mesh(blot(), wet());
       Object.assign(mark.material, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false, side: THREE.DoubleSide });
-      mark.rotation.y = Math.atan2(normal.x, normal.z);
+      if (normal.y < -0.6) mark.rotation.set(Math.PI / 2, 0, Math.random() * 6.28); else mark.rotation.y = Math.atan2(normal.x, normal.z);
       mark.name = "blood-wall";
-      const hit = nav.hit({ x: at.x, y: at.y, z: at.z }, { x: at.x - normal.x, y: at.y, z: at.z - normal.z }, MAP_BOXES), far = hit ? hit.t - 0.012 : 0.19;
-      mark.position.set(at.x - normal.x * far, at.y, at.z - normal.z * far);
+      const hit = nav.hit({ x: at.x, y: at.y, z: at.z }, { x: at.x - normal.x, y: at.y - (normal.y < -0.6 ? normal.y : 0), z: at.z - normal.z }, MAP_BOXES), far = hit ? hit.t - 0.012 : 0.19;
+      mark.position.set(at.x - normal.x * far, at.y - (normal.y < -0.6 ? normal.y * far : 0), at.z - normal.z * far);
       scene.add(mark);
       marks.push({ mark, age: 0 });
       if (marks.length > MOST) { const old = marks.shift(); scene.remove(old.mark); old.mark.geometry.dispose(); old.mark.material.dispose(); }

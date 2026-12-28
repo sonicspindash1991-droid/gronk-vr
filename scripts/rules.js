@@ -7,10 +7,40 @@ export function advancePlayer(booting, state, input, boxes, dt, spawn, step) {
   if (booting) return;
   step(state, input, boxes, dt, spawn);
 }
+// When does a hand on a surface count as a new step? Only after it has really been lifted, or put down somewhere else.
+// Shaking a hand against a wall or the floor is one step, not twenty.
+export const STEP = {
+  LIFT: 0.07,    // metres a hand must come away from everything before the next touch counts again
+  AWAY: 0.4,     // or it touches down this far from the last step...
+  OFF: 0.09,     // ...after being off the surface for this many seconds
+  AGAIN: 0.1     // never two steps of one hand faster than this
+};
+export function createSteps() {
+  const hands = [0, 1].map(() => ({ ready: true, off: 1, since: 1, at: null }));
+  return {
+    // down: the hands already lie on something, so touching it is no step.
+    reset(down = false) { for (const h of hands) Object.assign(h, { ready: !down, off: down ? 0 : 1, since: 1, at: null }); },
+    // Once a frame for each hand. clear(): how far the hand is from the nearest surface; only asked when it matters. Returns true for a new step.
+    step(i, touching, pos, dt, clear, size = 1) {
+      const h = hands[i];
+      h.since += dt;
+      if (!touching) {
+        h.off += dt;
+        if (!h.ready && clear() > STEP.LIFT * size) h.ready = true;
+        return false;
+      }
+      const moved = h.at && Math.hypot(pos.x - h.at.x, pos.y - h.at.y, pos.z - h.at.z) > STEP.AWAY * size && h.off > STEP.OFF;
+      const counts = (h.ready || moved) && h.since > STEP.AGAIN;
+      h.off = 0;
+      if (counts) { h.ready = false; h.since = 0; h.at = { x: pos.x, y: pos.y, z: pos.z }; }
+      return counts;
+    }
+  };
+}
 // Vibration and the step sound on every surface. `surface` is "metal", "wood" or
 // "concrete", or "quiet" for glass (which only vibrates).
-export function contactFeedback(booting, touching, wasTouching, surface = "concrete") {
-  const landed = !booting && touching && !wasTouching;
+export function contactFeedback(booting, landed, surface = "concrete") {
+  landed = !booting && landed;
   return { pulse: landed, sound: landed && surface !== "quiet" ? surface : null };
 }
 // What is this hand resting on? The nearest box decides, so a crate on a steel rack still sounds like wood.

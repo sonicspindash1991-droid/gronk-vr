@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { GLASS } from "./map.js";
 import { TUNING } from "./locomotion.js";
 import { volume } from "./settings.js";
-import assets from "./assets.js";
+import { playSound } from "./sound.js";
 
 const BREAK_SPEED = 3.5;    // metres per second towards the glass that breaks it (the fastest jump is about 7)
 const STRONG_SPEED = 5.2;   // this fast, and head first: strong_smash_glass.wav
@@ -143,12 +143,5 @@ export function buildGlass(scene, material) {
 }
 
 export function createGlassSounds() {
-  const [normal, strong] = ["smash_glass.wav", "strong_smash_glass.wav"].map((name) => { const a = new Audio(assets[name]); a.preload = "auto"; return a; });
-  return (hit) => {
-    const sound = hit.strong ? strong : normal;
-    sound.volume = volume("glass");
-    if (!sound.volume) return;
-    sound.currentTime = 0;
-    sound.play().catch(() => {});
-  };
+  return (hit) => { playSound(hit.strong ? "strong_smash_glass.wav" : "smash_glass.wav", { volume: volume("glass") }); };
 }

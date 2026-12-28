@@ -1,23 +1,27 @@
-// The PVP zone of SANDBOX: a player who is Rictus grabs a gronk and throws it into a wall, or punches it with a closed fist. No rendering here.
+// The PVP zone of SANDBOX: a player who is Rictus grabs a gronk anywhere, throws it, pulls it apart, or punches it with a closed fist. No drawing here.
 // Whoever is grabbed decides what happened to them: their own game moves them, and says when they are dead.
-// Messages: "grab" { t: who, h: which hand }, "held" { by, h } (the answer: yes, you have me), "throw" { t, p: from where, v: how fast }, "loose" {} (got free), "splat" { p, n, k },
-// "punch" { t, b, p, n: the spot on the body (damage.js), d: direction, s: strong? }, "hurt" { by, w: all wounds, i: the newest, s, k: which kill sound, -1 = alive }, "wounds" { w } (for newcomers, and when healed).
+// Messages from Rictus: "grab" { t: who, h: which hand, g: grip (hold.js) }, "free" { t, h: that hand let go, the other one still holds }, "throw" { t, p: from where, v: how fast },
+//   "rip" { t, m: 1 = head, 2 = in half }, "punch" { t, b, p, n: the spot on the body (damage.js), d: direction, s: strong? }, "drop" { t, i: piece of the corpse, p, q, v }.
+// From the gronk: "held" { by, g: both grips, o: which came first }, "loose" {} (got free), "splat" { p, n, k: which kill sound, c }, "torn" { by, m, s: side, k, g, a, l: hands, c },
+//   "hurt" { by, w: all wounds, i: the newest, s, k: kill sound or -1 = alive, c }, "wounds" { w } (for newcomers, and when healed). c: where the corpse starts, { p, q, v }.
+import { Quaternion } from "three";
 import { inPvp } from "./map.js";
 import { bodyOf, settle } from "./walk.js";
 import { depenetrate } from "./locomotion.js";
 import { addWound, packWounds, unpackSpot, unpackWounds } from "./damage.js";
+import { BODY, HEAD, HOLD, SHOULDERS, TORSO, createLimpArms, gripOf, follow, hangFrom, packGrip, pointing, palmOf, solve, spotAhead, spotNear, unpackGrip } from "./hold.js";
 
 export const GRAB = {
-  REACH: 0.5,        // how close a hand must be to a gronk's head or chest, in metres
-  REACH_PC: 2.0,     // on a PC: how far away you can grab the gronk you look at
   ANSWER: 1.5,       // seconds to wait for the other player's game to agree
   LONGEST: 15,       // seconds you can hold somebody before they slip out
   THROW: 1.35,       // a throw is this much faster than your hand
   FASTEST: 12,       // metres per second
   THROW_PC: 10,      // how fast a PC player throws, where they look
-  DEADLY: 3.6,       // hitting a wall this fast kills
+  HARD: 3,           // let go slower than this and it is only dropped: that never kills
+  DEADLY: 3.2,       // a thrown gronk that hits anything this fast dies: walls, floor, ceiling, crates
   GRAVITY: 9,
-  FLIGHT: 3          // seconds after which a throw is over, whatever happens
+  FLIGHT: 3,         // seconds after which a throw is over, whatever happens
+  PULL_PC: 1.3       // on a PC: how long R or T must be held to rip a gronk apart, in seconds
 };
 export const PUNCH = {
   SURVIVES: 3,       // a gronk survives this many punches; the next one kills
@@ -36,63 +40,95 @@ export const PUNCH = {
   LYING: 0.27        // height of its eyes while it lies there
 };
 const EYES = 0.56;
-// What a fist can hit: balls around the body, seen from the eyes. x: right, y: up, z: back. [x, y, z, radius]
-const BODY = [[0, 0.02, 0.11, 0.165], [0, -0.24, 0.12, 0.15], [0, -0.41, 0.12, 0.15], [-0.17, -0.21, 0.12, 0.085], [0.17, -0.21, 0.12, 0.085]];
 const ease = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
-const CHEST = 0.3;   // the chest is this far below the eyes
 const good = (list, most) => Array.isArray(list) && list.length === 3 && list.every((v) => Number.isFinite(v) && Math.abs(v) < most);
 const round = (p) => [p.x, p.y, p.z].map((v) => Math.round(v * 100) / 100);
 
-// Where the eyes of a gronk are that hangs in a hand.
-export function eyesInHand(hand, out) {
-  out.set(0, 0, -0.16).applyQuaternion(hand.quat).add(hand.pos);
-  out.y += CHEST - 0.04;
-  return out;
-}
-
-// me: { state, pose, form(), alive(), send(name, data), clear(a, b): nothing in between?, id }. others: Map id -> { form, pose, seen(), surface(point, dir) }. onDeath(p, n, kind): thrown into a wall.
-// onPunch({ id, hand, at, strong }): I hit somebody. onHurt(id, wounds, news): somebody's wounds changed, "" = mine. news: null, or { newest, strong, kind, by }; kind -1 = still alive.
-export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onHurt = () => {}, onStand = () => {}, onChange = () => {} }) {
-  let mine = null;               // the gronk I hold: { id, hand, time, sure }
-  let holder = null;             // who holds me: { id, hand, time }
-  let flight = null;             // I was thrown: { time }
-  const pulled = [false, false], trail = [[], []], carried = new Map(); // carried: gronk id -> { by, hand, time }, everybody who is being held right now
-  const tmp = vector(), at = vector(), way = vector();
+// me: { state, pose, form(), alive(), send(name, data), clear(a, b): nothing in between?, id }. others: Map id -> { form, pose, seen(), surface(point, dir), joints(i): shoulder, elbow and wrist }.
+// onDeath(how): I die. how: { kind: which kill sound, p, n: the wall, c: the corpse, torn: null or { mode, side, by, grips, hands: [holds the body, holds the rest] } }.
+// onPunch({ id, hand, at, strong }): I hit somebody. onHurt(id, wounds, news): somebody's wounds changed, "" = mine. news: null, or { newest, strong, kind, by, c }; kind -1 = still alive.
+// onGrab(hand), onPull(k, hands, dt): how near the rip is, 0 to 1. onDrop(id, piece, start): I let go of a piece of a corpse.
+export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onHurt = () => {}, onStand = () => {}, onGrab = () => {}, onPull = () => {}, onDrop = () => {}, onChange = () => {} }) {
+  let mine = null;               // the gronk I hold: { id, grips: [left, right], order: hands, the first one first, time, sure, asked: seconds since I asked for a rip }
+  let trophy = null;             // what is left of a gronk I ripped apart: { id, hands: [piece in the left hand or null, right], time }
+  let holder = null;             // who holds me: { id, grips, order, time }
+  let flight = null;             // I was thrown: { time, hard }
+  let hang = null;               // how my body hangs meanwhile: { quat, k: 1 = completely, spin }
+  let pc = null;                 // the cheese pull of a PC player: { mode, time, axis, spot }
+  const limp = createLimpArms();
+  const pulled = [false, false], trail = [[], []], carried = new Map(); // carried: gronk id -> { by, grips, order, time }, everybody who is being held right now
+  const tmp = vector(), at = vector(), way = vector(), turn = new Quaternion();
   let down = null;               // I am on my back: { time, yaw, foot, vel, landed, up: seconds since I started to get up, or null }
   let hits = 0, wounds = [], sore = 0; // punches I have taken, what they look like, and seconds until the next one counts
   const wait = [0, 0], rest = new Map(); // wait: a trigger pulled while the hand is fast may be the start of a fist. rest: gronk id -> seconds until I can punch it again
 
-  const canGrab = (id, other) => other.form !== "rictus" && other.seen() && inPvp(other.pose.headPos) && !carried.has(id);
-  // The gronk nearest to a hand, or the one a PC player looks at. aim: null in VR.
-  function reach(hand, aim) {
-    let best = null, near = Infinity;
+  const canGrab = (id, other) => other.form !== "rictus" && other.seen() && inPvp(other.pose.headPos) && inPvp(me.pose.headPos) && !carried.has(id);
+  // Whom would this hand grab, and where? aim: where a PC player looks, null in VR. only: nobody but this one.
+  function reach(hand, aim, only = null) {
+    let best = null;
+    const mineHand = me.pose.hands[hand];
+    if (!mineHand && !aim) return null;
     for (const [id, other] of others) {
-      if (!canGrab(id, other)) continue;
-      const head = other.pose.headPos, chest = at.set(0, -CHEST, 0).applyQuaternion(other.pose.headQuat).add(head); // also right when it lies on its back
-      if (aim) {
-        tmp.addVectors(head, chest).multiplyScalar(0.5).sub(me.pose.headPos);
-        const far = tmp.length(), straight = tmp.dot(aim) / (far || 1);
-        if (far < GRAB.REACH_PC && straight > 0.8 && far < near && me.clear(me.pose.headPos, head)) { near = far; best = id; }
-      } else {
-        const p = me.pose.hands[hand]?.pos;
-        if (!p) continue;
-        const far = Math.min(Math.hypot(p.x - head.x, p.y - head.y, p.z - head.z), Math.hypot(p.x - chest.x, p.y - chest.y, p.z - chest.z));
-        if (far < GRAB.REACH && far < near) { near = far; best = id; }
-      }
+      if (only ? id !== only : !canGrab(id, other)) continue;
+      const spot = aim ? spotAhead(other, me.pose.headPos, aim) : spotNear(other, palmOf(mineHand, at));
+      if (spot && spot.far < (best?.spot.far ?? Infinity) && (!aim || me.clear(me.pose.headPos, other.pose.headPos))) best = { id, spot };
     }
     return best;
   }
+  function take(hand, { id, spot }, aim = null) {
+    const other = others.get(id), low = aim && Math.min(0.64, Math.max(-0.48, aim.y)), flat = aim && (Math.hypot(aim.x, aim.z) || 1); // on a PC the hand is about to turn towards what you look at (desktop.js)
+    const held = aim ? { quat: pointing(vector().set((aim.x / flat) * Math.sqrt(1 - low * low), low, (aim.z / flat) * Math.sqrt(1 - low * low))) } : me.pose.hands[hand], grip = gripOf(spot, held, other.pose.headQuat);
+    if (!mine) { mine = { id, grips: [null, null], order: [], time: 0, sure: false, asked: 1 }; carried.set(id, { by: me.id, grips: mine.grips, order: mine.order, time: 0 }); }
+    mine.grips[hand] = grip;
+    if (!mine.order.includes(hand)) mine.order.push(hand);
+    const { pull } = solve(mine, me.pose.hands);
+    if (pull) grip.z = pull.raw; // pulling starts from here
+    me.send("grab", { t: id, h: hand, g: packGrip(grip) });
+    onGrab(hand);
+    onChange();
+  }
+  // One hand lets go. v: how fast that hand moves.
+  function release(hand, v) {
+    if (!mine?.grips[hand]) return;
+    if (!mine.grips[1 - hand]) { letGo(v); return; }
+    mine.grips[hand] = null; mine.order.splice(mine.order.indexOf(hand), 1);
+    if (mine.grips[1 - hand].z) mine.grips[1 - hand].z = null;
+    me.send("free", { t: mine.id, h: hand });
+  }
   function letGo(v) {
     if (!mine) return;
-    const hand = me.pose.hands[mine.hand], from = hand ? eyesInHand(hand, at) : me.pose.headPos;
+    const other = others.get(mine.id), from = other?.pose.headPos ?? me.pose.headPos;
     me.send("throw", { t: mine.id, p: round(from), v: round(v) });
-    const thrown = others.get(mine.id);
-    if (thrown) thrown.fling = { time: 0, p: { x: from.x, y: from.y, z: from.z }, v: { ...v } }; // draw it at once; their own answer takes a moment
+    if (other) other.fling = { time: 0, p: { x: from.x, y: from.y, z: from.z }, v: { ...v } }; // draw it at once; their own answer takes a moment
     carried.delete(mine.id);
-    mine = null;
+    mine = pc = null;
     onChange();
   }
   const still = { x: 0, y: 0, z: 0 };
+  // How fast a hand moved just now, as a throw.
+  function throwOf(list) {
+    const v = { x: 0, y: 0, z: 0 };
+    if (list.length < 3) return v;
+    const a = list[0], b = list.at(-1), time = list.slice(1).reduce((sum, [t]) => sum + t, 0) || 1, speed = (Math.hypot(b[1] - a[1], b[2] - a[2], b[3] - a[3]) / time) * GRAB.THROW, k = (GRAB.THROW / time) * (speed > GRAB.FASTEST ? GRAB.FASTEST / speed : 1);
+    return { x: (b[1] - a[1]) * k, y: (b[2] - a[2]) * k, z: (b[3] - a[3]) * k };
+  }
+  // Lets a piece of a corpse go that is still in my hand.
+  function dropPiece(hand, v) {
+    const piece = trophy?.hands[hand];
+    if (piece === undefined || piece === null) return;
+    trophy.hands[hand] = null;
+    onDrop(trophy.id, piece, v);
+    if (trophy.hands.every((p) => p === null)) trophy = null;
+  }
+  const dropAll = () => { for (const h of [0, 1]) dropPiece(h, still); if (mine) letGo(still); };
+  // Is somebody in my hands who was just pulled far enough?
+  function pulling(dt) {
+    mine.asked += dt;
+    const { pull } = solve(mine, me.pose.hands);
+    if (!pull || !mine.sure) return;
+    if (pull.k > 0) onPull(Math.min(1, pull.k), [pull.anchor, pull.hand], dt);
+    if (pull.k >= 1 && mine.asked > 0.4) { mine.asked = 0; me.send("rip", { t: mine.id, m: pull.mode }); }
+  }
 
   // ---- Punching ----
   const canPunch = (id, other) => other.form !== "rictus" && other.seen() && !other.fling && inPvp(other.pose.headPos) && !rest.has(id);
@@ -108,7 +144,7 @@ export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onH
   // VR: does this fist go into somebody right now?
   function swing(hand) {
     const list = trail[hand], pose = me.pose.hands[hand];
-    if (!pose || mine?.hand === hand || list.length < 4 || pose.curls[1] < PUNCH.FIST || pose.curls[2] < PUNCH.FIST) return;
+    if (!pose || mine?.grips[hand] || (trophy && trophy.hands[hand] !== null) || list.length < 4 || pose.curls[1] < PUNCH.FIST || pose.curls[2] < PUNCH.FIST) return;
     const a = list.at(-4), b = list.at(-1), time = list.slice(-3).reduce((sum, [t]) => sum + t, 0) || 1, v = way.set(b[1] - a[1], b[2] - a[2], b[3] - a[3]).divideScalar(time), speed = v.length();
     if (speed < PUNCH.SPEED) return;
     v.divideScalar(speed);
@@ -148,6 +184,31 @@ export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onH
   }
   const heal = () => { if (hits) { hits = 0; wounds = []; me.send("wounds", { w: [] }); onHurt("", wounds, null); } };
 
+  // Tells the room who has me, and how.
+  const tell = () => { carried.set(me.id, { by: holder.id, grips: holder.grips, order: holder.order, time: 0 }); me.send("held", { by: holder.id, g: holder.grips.map(packGrip), o: holder.order }); };
+  // Where my corpse starts.
+  const corpse = (v) => ({ p: round(me.pose.headPos), q: (hang ? hang.quat : me.pose.headQuat).toArray().map((x) => Math.round(x * 1000) / 1000), v: round(v) });
+  const over = () => { holder = flight = down = hang = null; limp.stop(); carried.delete(me.id); onChange(); };
+  // Hanging by one arm: like a weight on a rope, but the floor and walls are in the way.
+  function dangle(dt, eyes, { rope, arms }, boxes) {
+    const { vel } = me.state, { palm, u } = arms[rope], long = u * HOLD.ARM, n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n, balls = bodyOf(1);
+    const facing = way.set(0, 0, -1).applyQuaternion(hang.quat); // it straightens up under the arm
+    hang.quat.slerp(turn.setFromAxisAngle(tmp.set(0, 1, 0), Math.hypot(facing.x, facing.z) > 0.2 ? Math.atan2(-facing.x, -facing.z) : 0), 1 - Math.exp(-dt * 6));
+    const shoulder = vector().copy(SHOULDERS[rope]).applyQuaternion(hang.quat);
+    for (let i = 0; i < n; i++) {
+      vel.y -= GRAB.GRAVITY * h;
+      const old = way.copy(eyes);
+      eyes.x += vel.x * h; eyes.y += vel.y * h; eyes.z += vel.z * h;
+      const off = tmp.copy(eyes).add(shoulder).sub(palm);
+      if (off.length() > long) eyes.copy(palm).add(off.setLength(long)).sub(shoulder);
+      const out = settle({ x: eyes.x, y: eyes.y - EYES, z: eyes.z }, boxes, balls).pos;
+      if (tmp.set(out.x, out.y + EYES, out.z).add(shoulder).distanceTo(palm) < long + 0.5) eyes.set(out.x, out.y + EYES, out.z); // far behind a wall: go through it rather than get stuck
+      const drag = 1 - 1.2 * h;
+      vel.x = ((eyes.x - old.x) / h) * drag; vel.y = ((eyes.y - old.y) / h) * drag; vel.z = ((eyes.z - old.z) / h) * drag;
+      const speed = Math.hypot(vel.x, vel.y, vel.z); if (speed > 9) { vel.x *= 9 / speed; vel.y *= 9 / speed; vel.z *= 9 / speed; }
+    }
+  }
+
   // On my back: fly, land, slide, lie still, get up again.
   function lie(dt, head, boxes) {
     const { state } = me, step = Math.min(dt, 0.05), { vel, foot } = down, R = 0.17;
@@ -182,8 +243,12 @@ export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onH
   return {
     carried,
     get holding() { return mine; },
+    get full() { return Boolean(mine || trophy); }, // are my hands full?
+    get pulling() { return Boolean(pc); },
     get held() { return holder; },
     get flying() { return flight; },
+    // How my body hangs while I am held or thrown: { quat, k: 0 to 1, hands: where my limp hands are, pull: see solve() }, or null.
+    get hang() { return hang && { quat: hang.quat, k: hang.k, hands: limp.now, pull: hang.pull }; },
     get hits() { return hits; },
     // How far I am on my back: { k: 0 to 1, yaw: which way I faced, landed }, or null.
     get tip() { return down && { k: down.tip, yaw: down.yaw, landed: down.landed }; },
@@ -194,21 +259,46 @@ export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onH
     introduce() { if (hits) me.send("wounds", { w: packWounds(wounds) }); },
     // Nothing of this goes on after a death, a change of body or a trip to the other map.
     reset() {
-      if (mine) letGo(still);
+      dropAll();
       if (holder) me.send("loose", {});
-      mine = holder = flight = down = null; sore = 0; wait[0] = wait[1] = 0; rest.clear();
+      mine = trophy = pc = holder = flight = down = hang = null; limp.stop(); sore = 0; wait[0] = wait[1] = 0; rest.clear();
       heal();
       trail[0].length = trail[1].length = 0;
       pulled[0] = pulled[1] = false;
       carried.delete(me.id);
     },
+    // ---- The cheese pull on a PC ----
+    // The right hand holds the body, the left one pulls: mode 1 = the head, 2 = the other side. null = let go of it.
+    pcPull(mode) {
+      if (!mode || (pc && pc.mode !== mode)) { if (pc && mine) release(0, still); pc = null; return; }
+      if (pc || !mine?.sure || mine.grips[0] || !mine.grips[1]) return;
+      const other = others.get(mine.id), hand = me.pose.hands[1], quat = other.pose.headQuat, s = tmp.set(1, 0, 0).applyQuaternion(hand.quat).dot(at.set(1, 0, 0).applyQuaternion(quat)) > 0 ? 1 : -1; // which of its sides is at my right hand
+      mine.grips[1] = gripOf({ b: TORSO, p: mode === 1 ? [0, -0.3, 0.01] : [s * 0.13, -0.32, 0.06], u: 1 }, hand, quat);
+      me.send("grab", { t: mine.id, h: 1, g: packGrip(mine.grips[1]) });
+      const grip = gripOf(mode === 1 ? { b: HEAD, p: [0, 0.16, 0.11], u: 1 } : { b: TORSO, p: [-s * 0.13, -0.32, 0.06], u: 1 }, hand, quat);
+      mine.grips[0] = grip; mine.order.splice(0, 2, 1, 0);
+      me.send("grab", { t: mine.id, h: 0, g: packGrip(grip) });
+      pc = { mode, time: 0, spot: grip.p, axis: mode === 1 ? [0, 1, 0] : [-s, 0, 0] };
+      onGrab(0);
+    },
+    // Moves the left hand along with it. hands: the poses of both hands.
+    pcHands(dt, hands) {
+      if (!pc || !mine?.grips[1]) { pc = null; return; }
+      pc.time += dt;
+      const { pos, quat } = hangFrom(mine.grips[1], hands[1]), t = Math.min(1.1, pc.time / GRAB.PULL_PC), far = ((pc.mode === 1 ? HOLD.RIP_HEAD : HOLD.RIP_BODY) + HOLD.SLACK) * t * t * (1.6 - 0.55 * t);
+      hands[0].quat.copy(hands[1].quat);
+      hands[0].pos.fromArray(pc.spot).addScaledVector(tmp.fromArray(pc.axis), far).applyQuaternion(quat).add(pos).sub(tmp.set(0, 0, -HOLD.PALM).applyQuaternion(hands[0].quat));
+      hands[0].curls = [0.8, 0.8, 0.8];
+    },
     // What a click would do on a PC: "grab", "throw" or null.
-    offer(aim) { return me.form() !== "rictus" || !me.alive() ? null : mine ? "throw" : reach(1, aim) ? "grab" : null; },
+    offer(aim) { return me.form() !== "rictus" || !me.alive() ? null : mine ? "throw" : trophy ? null : reach(1, aim) ? "grab" : null; },
     // Once a frame, for whoever is Rictus. pulls: are the triggers down? [left, right]. aim: where a PC player looks, null in VR.
     update(dt, pulls, aim = null) {
       for (const [id, c] of carried) if ((c.time += dt) > GRAB.LONGEST + 2 || (id !== me.id && !others.has(id)) || (c.by !== me.id && !others.has(c.by))) carried.delete(id);
       for (const [id, left] of rest) if (left <= dt) rest.delete(id); else rest.set(id, left - dt);
-      if (me.form() !== "rictus" || !me.alive()) { if (mine) letGo(still); pulled[0] = pulls[0]; pulled[1] = pulls[1]; return; }
+      if (me.form() !== "rictus" || !me.alive()) { dropAll(); pulled[0] = pulls[0]; pulled[1] = pulls[1]; return; }
+      if ((mine || trophy) && (!inPvp(me.pose.headPos) || (mine && others.has(mine.id) && !inPvp(others.get(mine.id).pose.headPos)))) dropAll(); // nobody is carried into the safe zone
+      if (trophy && ((trophy.time += dt) > 20 || (aim && trophy.time > 1))) dropAll();
       for (const i of [0, 1]) {
         const hand = me.pose.hands[i], list = trail[i];
         if (hand) { list.push([dt, hand.pos.x, hand.pos.y, hand.pos.z]); if (list.length > 7) list.shift(); } else list.length = 0;
@@ -225,19 +315,12 @@ export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onH
           }
           swing(i);
         }
-        if (grab && !mine) {
-          const id = reach(i, aim);
-          if (id) { mine = { id, hand: i, time: 0, sure: false }; carried.set(id, { by: me.id, hand: i, time: 0 }); me.send("grab", { t: id, h: i }); onChange(); }
-        } else if (up && mine?.hand === i) {
-          const v = { x: 0, y: 0, z: 0 };
-          if (aim) { v.x = aim.x * GRAB.THROW_PC; v.y = aim.y * GRAB.THROW_PC + 0.8; v.z = aim.z * GRAB.THROW_PC; }
-          else if (list.length > 2) { // how fast the hand moved just now
-            const a = list[0], b = list.at(-1), time = list.slice(1).reduce((sum, [t]) => sum + t, 0) || 1;
-            v.x = ((b[1] - a[1]) / time) * GRAB.THROW; v.y = ((b[2] - a[2]) / time) * GRAB.THROW; v.z = ((b[3] - a[3]) / time) * GRAB.THROW;
-          }
-          const speed = Math.hypot(v.x, v.y, v.z), k = speed > GRAB.FASTEST ? GRAB.FASTEST / speed : 1;
-          v.x *= k; v.y *= k; v.z *= k;
-          letGo(v);
+        if (grab && !trophy && !mine) { const found = reach(i, aim); if (found) take(i, found, aim); }
+        else if (grab && !trophy && !aim && !mine.grips[i]) { const found = reach(i, null, mine.id); if (found) take(i, found); } // the other hand as well
+        else if (up && trophy) dropPiece(i, throwOf(list));
+        else if (up && mine?.grips[i]) {
+          if (aim) { mine.grips[0] = null; letGo({ x: aim.x * GRAB.THROW_PC, y: aim.y * GRAB.THROW_PC + 0.8, z: aim.z * GRAB.THROW_PC }); }
+          else release(i, throwOf(list));
         }
       }
       if (!mine) return;
@@ -246,32 +329,54 @@ export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onH
       if (!victim || !victim.seen()) { carried.delete(mine.id); mine = null; onChange(); }
       else if (!mine.sure && mine.time > GRAB.ANSWER) { carried.delete(mine.id); mine = null; onChange(); } // their game did not agree
       else if (mine.time > GRAB.LONGEST) letGo(still);
+      else pulling(dt);
     },
     // A message from another player.
     receive(name, data, from) {
       const other = others.get(from);
       if (!other || !data) return;
       if (name === "grab" && data.t === me.id) {
-        const hand = data.h === 0 ? 0 : 1;
-        if (holder || !me.alive() || me.form() === "rictus" || other.form !== "rictus" || !inPvp(me.pose.headPos)) return;
-        const o = other.pose.headPos;
-        if (Math.hypot(o.x - me.pose.headPos.x, o.y - me.pose.headPos.y, o.z - me.pose.headPos.z) > 4) return;
-        holder = { id: from, hand, time: 0 }; flight = down = null;
-        carried.set(me.id, { by: from, hand, time: 0 });
-        me.send("held", { by: from, h: hand });
+        const hand = data.h === 0 ? 0 : 1, grip = unpackGrip(data.g), o = other.pose.headPos, p = me.pose.headPos;
+        if (!grip || !me.alive() || me.form() === "rictus" || other.form !== "rictus" || !inPvp(p) || (holder && holder.id !== from) || Math.hypot(o.x - p.x, o.y - p.y, o.z - p.z) > 4) return;
+        if (!holder) {
+          holder = { id: from, grips: [null, null], order: [], time: 0 };
+          hang = { quat: me.pose.headQuat.clone(), k: 1, spin: null, pull: null };
+          limp.stop(); limp.start(me.pose.hands, p, me.pose.headQuat);
+          flight = down = null;
+          me.state.vel = { x: 0, y: 0, z: 0 };
+        }
+        holder.grips[hand] = grip;
+        if (!holder.order.includes(hand)) holder.order.push(hand);
+        tell();
         onChange();
-      } else if (name === "held") {
+      } else if (name === "free" && data.t === me.id && holder?.id === from) {
         const hand = data.h === 0 ? 0 : 1;
-        if (data.by === me.id) { if (mine?.id === from) mine.sure = true; else me.send("throw", { t: from, p: null, v: [0, 0, 0] }); } // let go before they answered
-        else if (others.has(data.by)) { carried.set(from, { by: data.by, hand, time: 0 }); if (mine?.id === from) { mine = null; onChange(); } } // somebody else was first
+        if (!holder.grips[hand] || !holder.grips[1 - hand]) return;
+        holder.grips[hand] = null; holder.order = [1 - hand]; holder.grips[1 - hand].z = null;
+        tell();
+      } else if (name === "held") {
+        const grips = Array.isArray(data.g) ? [0, 1].map((i) => unpackGrip(data.g[i])) : [null, null];
+        if (data.by === me.id) { if (mine?.id === from) mine.sure = true; else if (trophy?.id !== from) me.send("throw", { t: from, p: null, v: [0, 0, 0] }); } // let go before they answered
+        else if (others.has(data.by) && (grips[0] || grips[1])) { // somebody else has them
+          carried.set(from, { by: data.by, grips, order: (Array.isArray(data.o) ? data.o : []).filter((h) => grips[h]), time: 0 });
+          if (mine?.id === from) { mine = pc = null; onChange(); }
+        }
       } else if (name === "throw") {
         carried.delete(data.t);
         if (data.t !== me.id || holder?.id !== from || !good(data.v, 40)) return;
         holder = null;
-        if (good(data.p, 500) && Math.hypot(data.p[0] - me.pose.headPos.x, data.p[1] - me.pose.headPos.y, data.p[2] - me.pose.headPos.z) < 2.5) flight = { time: 0, from: data.p }; else flight = { time: 0 };
-        const speed = Math.hypot(...data.v), k = speed > GRAB.FASTEST ? GRAB.FASTEST / speed : 1;
+        const speed = Math.hypot(...data.v), k = speed > GRAB.FASTEST ? GRAB.FASTEST / speed : 1, p = me.pose.headPos;
+        flight = { time: 0, hard: speed > GRAB.HARD, from: good(data.p, 500) && Math.hypot(data.p[0] - p.x, data.p[1] - p.y, data.p[2] - p.z) < 2.5 ? data.p : null };
         me.state.vel = { x: data.v[0] * k, y: data.v[1] * k, z: data.v[2] * k };
+        if (hang) { hang.pull = null; hang.spin = speed > 1 ? { axis: vector().set(data.v[2], 0, -data.v[0]).normalize(), speed: Math.min(6, speed * 0.7) } : null; }
         onChange();
+      } else if (name === "rip" && data.t === me.id && holder?.id === from && me.alive()) {
+        const { pull } = solve(holder, other.pose.hands);
+        if (!pull || pull.mode !== data.m || pull.k < 0.4) return; // their picture runs a little behind, so not exactly 1
+        const kind = pull.mode === 1 ? 1 : 2, c = corpse(still), grips = holder.grips, hands = [pull.anchor, pull.hand];
+        me.send("torn", { by: from, m: pull.mode, s: pull.side, k: kind, g: grips.map(packGrip), a: hands[0], l: hands[1], c });
+        over();
+        onDeath({ kind, p: me.pose.headPos, n: null, c, torn: { mode: pull.mode, side: pull.side, by: from, grips, hands } });
       } else if (name === "punch" && data.t === me.id) {
         const spot = unpackSpot(data), o = other.pose.headPos, p = me.pose.headPos;
         if (!spot || !good(data.d, 1.5) || sore > 0 || flight || !me.alive() || me.form() === "rictus" || other.form !== "rictus" || !(inPvp(p) || down) || Math.hypot(o.x - p.x, o.y - p.y, o.z - p.z) > 4) return;
@@ -279,19 +384,21 @@ export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onH
         sore = PUNCH.AGAIN * 0.7; hits++;
         wounds = addWound(wounds, spot, strong);
         const newest = wounds.reduce((best, w, i) => (Math.hypot(...w.p.map((v, k) => v - spot.p[k])) < Math.hypot(...wounds[best].p.map((v, k) => v - spot.p[k])) ? i : best), 0), kind = hits > PUNCH.SURVIVES ? Math.floor(Math.random() * 3) : -1;
-        me.send("hurt", { by: from, w: packWounds(wounds), i: newest, s: data.s === 1 ? 1 : 0, k: kind });
-        if (kind >= 0) { holder = flight = down = null; carried.delete(me.id); onChange(); }
+        const c = kind >= 0 ? corpse({ x: data.d[0] * 2.6, y: 1.4, z: data.d[2] * 2.6 }) : undefined;
+        me.send("hurt", { by: from, w: packWounds(wounds), i: newest, s: data.s === 1 ? 1 : 0, k: kind, c });
+        if (kind >= 0) over();
         else if (!holder) knock(data.d, strong);
-        onHurt("", wounds, { newest, strong, kind, by: from });
+        onHurt("", wounds, { newest, strong, kind, by: from, c });
       } else if (name === "hurt" || name === "wounds") {
         const list = unpackWounds(data.w);
         if (!list) return;
         const kind = [0, 1, 2].includes(data.k) ? data.k : -1;
-        if (kind >= 0) { carried.delete(from); if (mine?.id === from) { mine = null; onChange(); } }
-        onHurt(from, list, name === "hurt" ? { newest: list[data.i] ? data.i : 0, strong: data.s === 1, kind, by: data.by } : null);
-      } else if (name === "loose" || name === "splat") {
+        if (kind >= 0) { carried.delete(from); if (mine?.id === from) { mine = pc = null; onChange(); } }
+        onHurt(from, list, name === "hurt" ? { newest: list[data.i] ? data.i : 0, strong: data.s === 1, kind, by: data.by, c: data.c } : null);
+      } else if (name === "loose" || name === "splat" || name === "torn") {
         carried.delete(from);
-        if (mine?.id === from) { mine = null; onChange(); }
+        if (name === "torn" && data.by === me.id && [0, 1].includes(data.a)) { trophy = { id: from, hands: [null, null], time: 0 }; trophy.hands[data.a] = 0; trophy.hands[1 - data.a] = 1; for (const h of [0, 1]) if (!pulled[h] && !pc) dropPiece(h, still); }
+        if (mine?.id === from) { mine = pc = null; onChange(); }
       }
     },
     // Moves me while I am held or thrown. head: my eyes, measured from state.pos. Returns false when I can move by myself.
@@ -300,15 +407,21 @@ export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onH
       if (down) return lie(dt, head, boxes);
       if (holder) {
         holder.time += dt;
-        const other = others.get(holder.id), hand = other?.pose.hands[holder.hand];
-        if (!other || other.form !== "rictus" || holder.time > GRAB.LONGEST + 1 || !other.seen()) { holder = null; carried.delete(me.id); me.send("loose", {}); onChange(); return false; }
-        if (hand) {
-          eyesInHand(hand, at);
-          const k = 1 - Math.exp(-dt * 16), s = me.state.pos;
-          me.state.pos = { x: s.x + (at.x - head.x - s.x) * k, y: s.y + (at.y - head.y - s.y) * k, z: s.z + (at.z - head.z - s.z) * k };
-        }
-        me.state.vel = { x: 0, y: 0, z: 0 }; me.state.grounded = false;
+        const other = others.get(holder.id);
+        if (!other || other.form !== "rictus" || holder.time > GRAB.LONGEST + 1 || !other.seen() || !inPvp(other.pose.headPos)) { holder = null; flight = { time: 0, hard: false, from: null }; carried.delete(me.id); me.send("loose", {}); onChange(); return true; }
+        const s = me.state.pos, eyes = at.set(s.x + head.x, s.y + head.y, s.z + head.z), now = solve(holder, other.pose.hands);
+        if (now.pos) { follow(now, eyes, hang.quat, dt, holder.time, 16); me.state.vel = { x: 0, y: 0, z: 0 }; }
+        else if (now.rope >= 0) dangle(dt, eyes, now, boxes);
+        hang.pull = now.pull; hang.k = 1;
+        limp.step(dt, eyes, hang.quat, now.pull, now.arms);
+        me.state.pos = { x: eyes.x - head.x, y: eyes.y - head.y, z: eyes.z - head.z };
+        me.state.grounded = false;
         return true;
+      }
+      if (hang) {
+        if (flight) { if (hang.spin) hang.quat.premultiply(turn.setFromAxisAngle(hang.spin.axis, hang.spin.speed * dt)); }
+        else if ((hang.k -= dt / 0.3) <= 0) { hang = null; limp.stop(); } // on its own feet again
+        if (hang) limp.step(dt, at.set(me.state.pos.x + head.x, me.state.pos.y + head.y, me.state.pos.z + head.z), hang.quat);
       }
       if (!flight) return false;
       const { state } = me, vel = state.vel, step = Math.min(dt, 0.05);
@@ -325,15 +438,19 @@ export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onH
         for (const normal of out.normals) {
           const into = -(vel.x * normal.x + vel.y * normal.y + vel.z * normal.z);
           if (into <= 0) continue;
-          if (Math.abs(normal.y) < 0.6 && into > GRAB.DEADLY) {
-            flight = null; carried.delete(me.id);
-            const p = { x: foot.x, y: foot.y + 0.36, z: foot.z }, kind = Math.floor(Math.random() * 3);
-            me.send("splat", { p: round(p), n: round(normal), k: kind });
-            onDeath(p, normal, kind);
-            break;
+          const speed = Math.hypot(vel.x, vel.y, vel.z);
+          if (flight.hard && (into > GRAB.DEADLY || (speed > 5 && flight.time > 0.12))) { // any surface will do, also one it only skims. Not in the very first moment: it may still touch the floor where it was let go
+            const p = { x: foot.x, y: foot.y + 0.36, z: foot.z }, kind = Math.floor(Math.random() * 3), back = into * 1.25;
+            state.pos = { x: foot.x - head.x, y: foot.y + balls[0][0] - head.y, z: foot.z - head.z };
+            me.pose.headPos.set(foot.x, foot.y + balls[0][0], foot.z);
+            const c = corpse({ x: (vel.x + normal.x * back) * 0.5, y: (vel.y + normal.y * back) * 0.5, z: (vel.z + normal.z * back) * 0.5 });
+            me.send("splat", { p: round(p), n: round(normal), k: kind, c });
+            over();
+            onDeath({ kind, p, n: normal, c, torn: null });
+            return true;
           }
           vel.x += normal.x * into; vel.y += normal.y * into; vel.z += normal.z * into;
-          if (normal.y > 0.6) { flight = null; state.grounded = true; onChange(); break; } // back on the ground: survived
+          if (normal.y > 0.6 && !(flight.hard && Math.hypot(vel.x, vel.z) > 3)) { flight = null; state.grounded = true; onChange(); break; } // back on the ground: survived
         }
       }
       if (flight && flight.time > GRAB.FLIGHT) { flight = null; onChange(); }
