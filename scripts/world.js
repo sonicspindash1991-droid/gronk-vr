@@ -10,6 +10,7 @@ import { dotTexture, labelTexture, picture } from "./signs.js";
 import { buildKeys, screenTexture } from "./computer.js";
 import { buildGlass } from "./glass.js";
 import { buildStatue } from "./statue.js";
+import { UNDERTOW_FUR, loadUndertow } from "./undertow.js";
 import { buildButtons } from "./buttons.js";
 import { FUR, RICTUS_SIZE } from "./rictus.js";
 import { retry } from "./retry.js";
@@ -358,7 +359,7 @@ function buildSigns(scene) {
     scene.add(mesh);
   }
 }
-function buildPodiums(scene, materials, monkey, lit) {
+function buildPodiums(scene, materials, monkey, undertow, lit) {
   const dots = dotTexture();
   dots.repeat.set(52, 1);
   for (const { x, y, z, yaw, color, text, mode } of PODIUMS) {
@@ -368,14 +369,16 @@ function buildPodiums(scene, materials, monkey, lit) {
     const cone = new THREE.CylinderGeometry(0.71, 0.79, 0.44, 32, 1, true);
     cone.translate(0, 0.28, 0);
     const hologram = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({ map: dots, color: tint, alphaTest: 0.5, side: THREE.DoubleSide, fog: false }));
-    const words = labelTexture(text, mode ? 4 : 0), high = (0.37 * words.image.height) / 56, arc = (words.image.width / words.image.height) * high / 0.83, band = new THREE.CylinderGeometry(0.83, 0.83, high, 16, 1, true, -arc / 2, arc);
+    const words = labelTexture(text, mode ? 4 : 0, text.includes("H")), wide = words.image.width / words.image.height, high = Math.min((0.37 * words.image.height) / 56, (1.7 * 0.83) / wide), arc = wide * high / 0.83, // long words get smaller, so they do not run around the corner
+       band = new THREE.CylinderGeometry(0.83, 0.83, high, 16, 1, true, -arc / 2, arc);
     band.translate(0, 0.62, 0);
     const label = new THREE.Mesh(band, new THREE.MeshBasicMaterial({ map: words, color: tint, alphaTest: 0.5, fog: false }));
     label.name = `podium-label-${text}`;
     group.add(hologram, label);
     if (mode) {
       const place = new THREE.Matrix4().compose(new THREE.Vector3(x, y + mode.float, z), new THREE.Quaternion().setFromAxisAngle(UP, yaw + Math.PI), new THREE.Vector3().setScalar(mode.size));
-      scene.add(...buildStatue(monkey, mode.statue, place, lit));
+      if (mode.who !== "undertow") scene.add(...buildStatue(monkey, mode.statue, place, lit));
+      else if (undertow) scene.add(...buildStatue(undertow, UNDERTOW_FUR, place, lit, { lean: 0.24, size: 0.01, mouth: 1, glow: ["Eyes"] }));
     }
     scene.add(group);
   }
@@ -385,7 +388,7 @@ function buildPodiums(scene, materials, monkey, lit) {
 export async function buildWorld(scene, monkey, rictus) {
   applyAtmosphere(scene);
   const { materials, ready } = makeMaterials();
-  const [models, gronk, monster] = await Promise.all([loadModels(), monkey, rictus, ready]);
+  const [models, gronk, monster, undertow] = await Promise.all([loadModels(), monkey, rictus, loadUndertow(), ready]);
 
   const baker = new LightBaker(ROOMS, LIGHTS);
   for (const { x, zHigh, yHigh, zLow, yLow } of RAMPS)
@@ -418,7 +421,7 @@ export async function buildWorld(scene, monkey, rictus) {
   }
   batches.build(scene);
   const glass = buildGlass(scene, materials.get("glass"));
-  buildPodiums(scene, materials, gronk, (g) => batches.lit(g));
+  buildPodiums(scene, materials, gronk, undertow, (g) => batches.lit(g));
   for (const { who, x, y, z, yaw, size, color, lean } of STATUES) {
     const place = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(UP, yaw + Math.PI), new THREE.Vector3().setScalar(size));
     scene.add(...(who === "rictus" ? buildStatue(monster, FUR, place, (g) => batches.lit(g), { lean, size: RICTUS_SIZE }) : buildStatue(gronk, color, place, (g) => batches.lit(g), { lean })));

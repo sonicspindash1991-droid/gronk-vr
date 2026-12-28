@@ -11,9 +11,9 @@ function pixels(w, h, background, draw) {
   scratch.width = w; scratch.height = h;
   const s = scratch.getContext("2d", { willReadFrequently: true });
   // Text without smoothing: every pixel is either on or off.
-  const text = (words, x, y, size, color = "#fff", align = "center", font = "'Courier New', 'Droid Sans Mono', monospace") => {
+  const text = (words, x, y, size, color = "#fff", align = "center", font = "'Courier New', 'Droid Sans Mono', monospace", weight = "bold") => {
     s.clearRect(0, 0, w, h);
-    s.font = `bold ${size}px ${font}`; s.textAlign = align; s.textBaseline = "middle"; s.fillStyle = color;
+    s.font = `${weight} ${size}px ${font}`; s.textAlign = align; s.textBaseline = "middle"; s.fillStyle = color;
     s.fillText(words, x, y);
     const image = s.getImageData(0, 0, w, h);
     for (let i = 3; i < image.data.length; i += 4) image.data[i] = image.data[i] > 105 ? 255 : 0;
@@ -84,13 +84,15 @@ export function picture(name) {
   return cache.get(name);
 }
 // Glowing podium label, as wide as the words need. outline: a dark edge, so it stands out against something of the same colour.
+// thin: without the extra weight, which would close the gap in an H.
 const HEAVY = "Impact, 'Arial Black', 'Roboto Condensed', sans-serif";
-export function labelTexture(words, outline = 0) {
+export function labelTexture(words, outline = 0, thin = false) {
+  const weight = thin ? "normal" : "bold";
   const ruler = document.createElement("canvas").getContext("2d");
-  ruler.font = `bold 54px ${HEAVY}`;
+  ruler.font = `${weight} 54px ${HEAVY}`;
   return pixels(Math.max(128, Math.ceil(ruler.measureText(words).width) + 8) + outline * 2, 56 + outline * 2, null, (ctx, text, w, h) => {
-    for (let i = 0; outline && i < 16; i++) text(words, w / 2 + Math.cos(i * Math.PI / 8) * outline, h / 2 + 2 + Math.sin(i * Math.PI / 8) * outline, 54, "#101408", "center", HEAVY);
-    text(words, w / 2, h / 2 + 2, 54, "#fff", "center", HEAVY);
+    for (let i = 0; outline && i < 16; i++) text(words, w / 2 + Math.cos(i * Math.PI / 8) * outline, h / 2 + 2 + Math.sin(i * Math.PI / 8) * outline, 54, "#101408", "center", HEAVY, weight);
+    text(words, w / 2, h / 2 + 2, 54, "#fff", "center", HEAVY, weight);
   });
 }
 // Podium hologram: rows of dots that shrink towards the top.

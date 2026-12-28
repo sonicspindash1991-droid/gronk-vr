@@ -31,6 +31,7 @@ function createPlayer(spawn) {
     history: [],
     wasTouching: false,
     grounded: false,
+    arms: 2,   // how many it still has: Rictus can pull them off (pvp.js)
     size: 1,   // how big the body is: 1 = a gronk, more for Rictus (rictus.js)
     fast: 1    // how fast it runs on a PC. In VR a bigger body has longer arms, which makes it faster by itself
   };

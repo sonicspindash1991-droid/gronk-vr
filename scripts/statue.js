@@ -29,9 +29,12 @@ function freeze(mesh, stretch) {
   const binds = skeleton.boneInverses.map((inverse) => inverse.clone().invert());
   const origins = binds.map((m) => new THREE.Vector3().setFromMatrixPosition(m)), axes = binds.map((m) => new THREE.Vector3(0, 1, 0).transformDirection(m));
   const position = new Float32Array(from.count * 3), normal = new Float32Array(from.count * 3), uv = new Float32Array(from.count * 2);
+  const { morphTargetInfluences: open = [] } = mesh, morphs = (geometry.morphAttributes.position ?? []).map((shape, k) => ({ shape, k: open[k] ?? 0 })).filter(({ k }) => k); // an open mouth
   const p = new THREE.Vector3(), n = new THREE.Vector3(), q = new THREE.Vector3(), sum = new THREE.Vector3(), turned = new THREE.Vector3();
   for (let i = 0; i < from.count; i++) {
-    p.fromBufferAttribute(from, i).applyMatrix4(bindMatrix);
+    p.fromBufferAttribute(from, i);
+    for (const { shape, k } of morphs) p.addScaledVector(q.fromBufferAttribute(shape, i), k);
+    p.applyMatrix4(bindMatrix);
     n.fromBufferAttribute(normals, i).transformDirection(bindMatrix);
     sum.set(0, 0, 0); turned.set(0, 0, 0);
     for (let k = 0; k < 4; k++) {
@@ -53,9 +56,10 @@ function freeze(mesh, stretch) {
 }
 
 // template: what loadMonkey() returned. place: where its lowest point is, which way it faces and how big it is.
-// lit(geometry): bakes the light of the map into the corners. size: see Monkey. Returns a list of meshes.
-export function buildStatue(template, color, place, lit, { lean = LEAN, size } = {}) {
+// lit(geometry): bakes the light of the map into the corners. size: see Monkey. mouth: 0 = closed, 1 = wide open. glow: names of materials that shine by themselves. Returns a list of meshes.
+export function buildStatue(template, color, place, lit, { lean = LEAN, size, mouth = 0, glow = [] } = {}) {
   const monkey = new Monkey(template, color, size), kinds = new Map();
+  monkey.setMouth(mouth);
   hang(monkey, lean);
   for (const mesh of monkey.meshes) {
     const g = freeze(mesh, monkey.armStretch.get(mesh.name)), index = mesh.geometry.index;
@@ -74,7 +78,7 @@ export function buildStatue(template, color, place, lit, { lean = LEAN, size } =
   return whole.map(({ name, material, g }) => {
     lit(g.translate(0, -bounds.min.y, -(bounds.min.z + bounds.max.z) / 2).applyMatrix4(place)); // measured from the fingertips, its lowest point
     g.boundingBox = null;
-    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: material.map, color: material.color, vertexColors: true }));
+    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: material.map, color: material.color, vertexColors: !glow.includes(name) }));
     mesh.name = `statue-${name}`;
     return mesh;
   });

@@ -5,6 +5,7 @@ export default {
   "Gronk_PlayerModel.fbx": "./Gronk_PlayerModel.fbx",
   "crate.obj": "./crate.obj",
   "Rictus.fbx": "./Rictus.fbx",
+  "Undertow.fbx": "./Undertow.fbx",
   "Fur_Color.png": "./textures/Fur_Color.png",
   "Skin.png": "./textures/Skin.png",
   "Eyes.png": "./textures/Eyes.png",

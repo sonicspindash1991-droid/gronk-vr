@@ -20,7 +20,8 @@ export const WALK = {
   NUMB: 0.22,        // after a bounce, steering is weak for this long, so you really leave the wall
   EARLY: 0.13,       // Space pressed this much too early still counts
   LATE: 0.1,         // and this much too late, after running off an edge
-  STEP: 0.24         // ledges up to this high are walked over without jumping
+  STEP: 0.24,        // ledges up to this high are walked over without jumping
+  ARMS: { SPEED: [0.28, 0.8, 1], JUMP: [0.45, 0.85, 1] } // how much of the running speed and of a jump is left with 0, 1 and 2 arms. No arms: no bouncing either
 };
 const FLOOR = 0.6;   // how flat something must be to stand on it (1 = level, 0 = a wall)
 // The two balls a body bumps into things with, for its size: head and chest, each [height, radius].
@@ -80,7 +81,7 @@ function stepUp(from, dir, want, boxes, balls) {
 // up: 0 = bounce off walls half up and half away, 1 = straight up.
 // Returns what happened: { jumped, bounced: null or the wall, landed: how hard (0 = no landing), climbed: metres stepped up or down }.
 export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
-  const dt = Math.min(Math.max(rawDt, 0.0001), 0.05), vel = state.vel, balls = bodyOf(state.size ?? 1), SPEED = WALK.SPEED * (state.fast ?? 1), going = Math.hypot(wish.x, wish.z) > 0.01;
+  const dt = Math.min(Math.max(rawDt, 0.0001), 0.05), vel = state.vel, balls = bodyOf(state.size ?? 1), arms = state.arms ?? 2, SPEED = WALK.SPEED * (state.fast ?? 1) * WALK.ARMS.SPEED[arms], going = Math.hypot(wish.x, wish.z) > 0.01;
   const news = { jumped: false, bounced: null, landed: 0, climbed: 0 };
   walk.early = jump ? WALK.EARLY : walk.early - dt;
   walk.late = state.grounded ? WALK.LATE : walk.late - dt;
@@ -106,10 +107,10 @@ export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
   }
   if (walk.early > 0) {
     if (walk.late > 0) {
-      vel.y = WALK.JUMP;
+      vel.y = WALK.JUMP * WALK.ARMS.JUMP[arms];
       news.jumped = true;
     } else {
-      const wall = wallBeside(state.pos, boxes, balls), into = wall ? vel.x * wall.n.x + vel.z * wall.n.z : 0;
+      const wall = arms ? wallBeside(state.pos, boxes, balls) : null, into = wall ? vel.x * wall.n.x + vel.z * wall.n.z : 0;
       const climbing = up > 0.3, able = !climbing || (walk.climbs < WALK.CLIMBS && !walk.rest);
       if (wall && able && into < 1.2) { // 1.2: not already flying away from it
         const angle = Math.PI / 4 * (1 + up), power = WALK.BOUNCE * (1 + (WALK.TIRED ** walk.climbs - 1) * up), away = Math.cos(angle) * power, keep = 1 - up;

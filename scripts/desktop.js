@@ -17,15 +17,18 @@ const PALM = 0.065;              // height of a resting hand above the floor
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const smooth = (t) => t * t * (3 - 2 * t);
+// What a held gronk or corpse can still lose, in words. keys: some of "RTG", see pulling().
+const PULLS = { R: "head", T: "tear in half", G: "arm" };
+const pullKeys = (keys) => (keys ? `, or hold ${Array.from(keys).map((k) => `${k} (${PULLS[k]})`).join(", ")}` : "");
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0), RIGHT = V(1, 0, 0), BACK = V(0, 0, 1);
 const turned = (axis, angle) => new THREE.Quaternion().setFromAxisAngle(axis, angle);
 // How a hand is held, before turning with the body. [left, right]
 const FLAT = [-1, 1].map((s) => turned(BACK, s * 1.45));                                      // palm on the floor
 const POINT = [-1, 1].map((s) => turned(BACK, s * 0.5));                                      // pushing a button
-const HELLO = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, 1), V(-1, 0, 0), V(0, -1, 0))); // right palm forward, fingers up
+const HELLO = [-1, 1].map((s) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, s), V(-s, 0, 0), V(0, -1, 0)))); // palm forward, fingers up
 
-// canStrike(aim): would a punch hit somebody? buttons: see buttons.js. offer(aim): what a click would do to somebody in front of you, "grab", "throw" or null (pvp.js), or "pick", "toss" for a barrel (objects.js), or "lift", "heave..." for a corpse (corpse_hands.js).
+// canStrike(aim): would a punch hit somebody? buttons: see buttons.js. offer(aim): what a click would do to somebody in front of you, "grab", "throw RTG" or null (pvp.js), or "pick", "toss" for a barrel (objects.js), or "lift", "heave RTG" for a corpse (corpse_hands.js).
 export function createDesktop({ canvas, computer, gates, buttons, offer, canStrike, onMenu }) {
   const $ = (id) => document.getElementById(id);
   const hud = $("hud"), prompt = $("prompt"), typing = $("typing"), pause = $("pause"), controls = $("controls");
@@ -34,6 +37,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
   let playing = false;           // false during the start-up logo
   let pitch = 0, moveX = 0, moveY = 0, space = false, use = false, click = false, wave = 0;
   let swing = false, jab = null, last = 0; // swing: a punch was asked for. jab: { hand, time, hit }, the one going on now
+  let main = 1;                  // the hand that does things: the right one, or the left one when Rictus has pulled that off. -1 = none left
   const held = new Set();
   const walk = createWalk();
   // Looks: how far each kind of hand movement is blended in, 0 to 1.
@@ -95,7 +99,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
     if (mode === "computer") { typeKey(event); return; }
     if (loose && event.key === "Escape" && !event.repeat) { setPaused(!paused); return; }
     if (paused || !playing) return;
-    if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "KeyT"].includes(event.code)) held.add(event.code);
+    if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "KeyT", "KeyG"].includes(event.code)) held.add(event.code);
     else if (event.code === "Space") { if (!event.repeat) space = true; }
     else if (event.code === "KeyE") { if (!event.repeat) use = true; }
     else if (event.code === "KeyF") { if (!event.repeat) click = true; } // the same as a click
@@ -177,8 +181,11 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
       show(prompt, false);
       if (tipped) pitch *= Math.exp(-dt * 5);
     },
-    // Which cheese pull is being asked for: 1 = the head (R), 2 = in half (T), or null.
-    get pulling() { return mode !== "play" || paused ? null : held.has("KeyR") ? 1 : held.has("KeyT") ? 2 : null; },
+    // lost: which arms are gone, [left, right].
+    setArms(lost) { main = !lost[1] ? 1 : lost[0] ? -1 : 0; },
+    get main() { return main; },
+    // Which cheese pull is being asked for: 1 = the head (R), 2 = in half (T), 3 = an arm (G), or null.
+    get pulling() { return mode !== "play" || paused ? null : held.has("KeyR") ? 1 : held.has("KeyT") ? 2 : held.has("KeyG") ? 3 : null; },
     start() {
       mode = "play"; pitch = 0; playing = false;
       show(hud, true); show(prompt, false); show(typing, false); show(controls, false);
@@ -221,9 +228,9 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
     },
     // Hands for the gates and buttons: only the one that pushes a button, and only once.
     press(state, yaw, dt) {
-      const free = mode === "play" && playing && !paused && !push, grab = free ? offer(forward(yaw)) : null, found = free && grab !== "grab" && grab !== "throw" ? target(state, yaw) : null; // with a barrel you can still press buttons
+      const free = mode === "play" && playing && !paused && !push, grab = free ? offer(forward(yaw)) : null, found = free && grab !== "grab" && !grab?.startsWith("throw") ? target(state, yaw) : null; // with a barrel you can still press buttons
       show(prompt, Boolean(found || grab));
-      const words = ` ${found ? (found === "computer" ? "to Interact" : found.words) : grab === "pick" || grab === "lift" ? "to Pick up" : grab === "heave" ? "to Throw" : grab === "heave-t" ? "to Throw, hold T to tear in half" : grab === "heave-rt" ? "to Throw, hold R or T to pull apart" : grab === "toss" ? "to Throw" : grab === "grab" ? `to Grab${canStrike(forward(yaw)) ? ", right-click to Punch" : ""}` : grab === "throw" ? "to Throw, hold R or T to pull apart" : ""}`, key = found ? "E" : "Click";
+      const words = ` ${found ? (found === "computer" ? "to Interact" : found.words) : grab === "pick" || grab === "lift" ? "to Pick up" : /^(heave|throw) /.test(grab) ? `to Throw${pullKeys(grab.slice(6))}` : grab === "toss" ? "to Throw" : grab === "grab" ? `to Grab${canStrike(forward(yaw)) ? ", right-click to Punch" : ""}` : ""}`, key = found ? "E" : "Click";
       if ((found || grab) && (prompt.lastChild.textContent !== words || prompt.firstChild.textContent !== key)) { prompt.lastChild.textContent = words; prompt.firstChild.textContent = key; }
       if (use && found === "computer") useComputer();
       else if (use && found) push = { spot: found.spot, time: 0, done: false };
@@ -306,8 +313,8 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
           spot.lerp(tmp, smooth(clamp(bounce / 0.12, 0, 1)));
           touching = bounce > 0.08;
         }
-        if ((holding || carry > 0.01) && i === 1) { // held out in front, a little higher or lower with the eyes
-          tmp.set(0.16, -0.12, -0.68).multiplyScalar(Z).applyEuler(euler.set(clamp(pitch, -0.5, 0.7), yaw, 0)).add(headPos);
+        if ((holding || carry > 0.01) && i === main) { // held out in front, a little higher or lower with the eyes
+          tmp.set(s * 0.16, -0.12, -0.68).multiplyScalar(Z).applyEuler(euler.set(clamp(pitch, -0.5, 0.7), yaw, 0)).add(headPos);
           spot.lerp(tmp, carry); hand.quat.slerp(turn.setFromEuler(euler.set(clamp(pitch, -0.5, 0.7), yaw, 0)), holding ? 1 : carry); // turned at once, so whoever is held does not swing round
           touching = false; curl += (0.55 - curl) * carry;
         }
@@ -318,17 +325,17 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
           spot.lerp(tmp, k); hand.quat.slerp(turn.setFromEuler(euler).multiply(FLAT[i]), k);
           touching = false; curl += (1 - curl) * Math.min(1, k * 2);
         }
-        if (push && i === 1) {
+        if (push && i === main) {
           const k = smooth(clamp(Math.min(push.time / 0.13, (0.42 - push.time) / 0.2), 0, 1));
           tmp.set(0, -0.02, 0.17).applyQuaternion(facing).add(push.spot); // the fingertips are this far ahead of the hand
           spot.lerp(tmp, k); hand.quat.slerp(turn.copy(facing).multiply(POINT[i]), k);
           touching = false;
         }
-        if (waving && i === 1) {
+        if (waving && i === main) {
           const swing = Math.sin((WAVE - wave) * 11);
-          tmp.set(0.43 + swing * 0.07, 0.03, -0.54).multiplyScalar(Z).applyQuaternion(facing).add(headPos);
+          tmp.set(s * 0.43 + swing * 0.07, 0.03, -0.54).multiplyScalar(Z).applyQuaternion(facing).add(headPos);
           spot.lerp(tmp, waving);
-          hand.quat.slerp(turn.copy(facing).multiply(HELLO).premultiply(turn2.setFromAxisAngle(tmp.set(0, 0, -1).applyQuaternion(facing), swing * 0.42)), waving);
+          hand.quat.slerp(turn.copy(facing).multiply(HELLO[i]).premultiply(turn2.setFromAxisAngle(tmp.set(0, 0, -1).applyQuaternion(facing), swing * 0.42)), waving);
           touching = false; curl *= 1 - waving;
         }
         if (mode === "computer") { // over the keyboard; the right finger goes to each key you press

@@ -1,18 +1,19 @@
 // What a player who is Rictus can do with corpses: pick them up anywhere, throw them, and pull them apart again (the "double cheese pull").
-// A whole corpse can lose its head or be torn in half. A body without a head can still be torn in half.
+// A whole corpse can lose its head or be torn in half. A body without a head can still be torn in half. Arms come off everything that has them.
 // The corpses themselves are in corpse.js; this decides what my own hands do. Whoever holds a piece says what happens to it.
-// Messages: "cgrab" { t: whose corpse, i: piece, h: hand, g: grip }, "cfree" { t, i, h: one hand let go, the other still holds }, "drop" { t, i, p, q, v }, "crip" { t, i, m: 1 = head, 2 = in half, s: side, a, l: hands, k: which kill sound }.
+// Messages: "cgrab" { t: whose corpse, i: piece, h: hand, g: grip }, "cfree" { t, i, h: one hand let go, the other still holds }, "drop" { t, i, p, q, v }, "crip" { t, i, m: 1 = head, 2 = in half, 3 = an arm, s: side (which arm: 0 or 1), a, l: hands, k: which kill sound }.
 import * as THREE from "three";
-import { aimTurn, gripOf, packGrip, palmOf, pcGrips, pcReach, solve, unpackGrip } from "./hold.js";
+import { aimTurn, gripOf, packGrip, palmOf, pcArm, pcGrips, pcReach, solve, unpackGrip } from "./hold.js";
 
 const THROW = 1.35, FASTEST = 12;    // a throw is this much faster than the hand; metres per second
 const THROW_PC = 9, PC_KEEPS = 0.8;  // PC: throwing speed, and how long the left hand keeps what it just tore off, in seconds
 const FIST = 2.4;                    // a hand faster than this is punching, not grabbing
 
 // corpses: see corpse.js. me: { id, pose, able(): am I Rictus and free to act?, busy(hand): does it hold something else?, send(name, data), clear(a, b) }.
-// onGrab(hand), onPull(k, hands, dt), onRip(piece, mode, kind): somebody tore a corpse apart, mine: was it me?
+// onGrab(hand), onPull(k, hands, dt), onRip(piece, mode, kind, mine, arm): somebody tore a corpse apart, mine: was it me?
 export function createCorpseHands({ corpses, me, onGrab, onPull, onRip }) {
   const pulled = [false, false], trail = [[], []];
+  let used = false; // the key for pulling must be let go before the next pull
   let pc = null; // the cheese pull of a PC player, see pcReach() in hold.js
   const still = () => new THREE.Vector3();
   // What a hand of mine holds: { id, i, piece }, or null.
@@ -53,21 +54,22 @@ export function createCorpseHands({ corpses, me, onGrab, onPull, onRip }) {
   }
   // How fast a hand moves right now.
   const speed = (list) => { const a = list.at(-4), b = list.at(-1); return a ? Math.hypot(b[1] - a[1], b[2] - a[2], b[3] - a[3]) / (list.slice(-3).reduce((sum, [t]) => sum + t, 0) || 1) : 0; };
-  function rip({ id, i, piece }, { mode, side, anchor, hand }) {
-    const kind = mode === 1 ? 1 : 2;
+  function rip({ id, i, piece }, { mode, side: way, arm, anchor, hand }) {
+    const kind = mode === 2 ? 2 : 1, side = mode === 3 ? arm : way;
     me.send("crip", { t: id, i, m: mode, s: side, a: anchor, l: hand, k: kind });
-    onRip(piece, mode, kind, true);
+    onRip(piece, mode, kind, true, arm);
     corpses.rip(id, i, mode, side, [anchor, hand]);
+    if (pc && mode === 3) used = true;
     pc = null;
   }
   return {
     holding: (hand) => held(hand) !== null,
     get full() { return Boolean(held(0) || held(1)); },
     get pulling() { return Boolean(pc); },
-    // What a click would do on a PC: "lift", "heave" (throw), or "heave-t" / "heave-rt" when it can also be pulled apart; or null.
+    // What a click would do on a PC: "lift", or "heave" (throw) with the keys that pull something off, like "heave RTG"; or null.
     offer(aim) {
       const mine = held(1);
-      if (mine) { const can = mine.piece.can; return can.length === 2 ? "heave-rt" : can.length ? "heave-t" : "heave"; }
+      if (mine) return `heave ${mine.piece.can.map((mode) => " RTG"[mode]).join("")}`;
       return me.able() && !held(0) && corpses.pick({ eye: me.pose.headPos, aim, by: me.id, clear: me.clear }) ? "lift" : null;
     },
     click(aim) {
@@ -75,12 +77,17 @@ export function createCorpseHands({ corpses, me, onGrab, onPull, onRip }) {
       const found = me.able() && corpses.pick({ eye: me.pose.headPos, aim, by: me.id, clear: me.clear });
       if (found) take(1, found, aim);
     },
-    // PC: mode 1 = pull the head off (R), 2 = tear in half (T), null = stop.
+    // PC: the left hand lets go of what it just tore off.
+    free() { if (!pc) drop(0, still()); },
+    // PC: mode 1 = pull the head off (R), 2 = tear in half (T), 3 = pull an arm off (G), null = stop.
     pcPull(mode) {
+      if (!mode) used = false; else if (used) return;
       if (!mode || (pc && pc.mode !== mode)) { if (pc) drop(0, still()); pc = null; return; }
       const mine = held(1);
       if (pc || !mine || held(0) || !mine.piece.can.includes(mode)) return;
-      const { one, two, start } = pcGrips(mode, me.pose.hands[1], mine.piece.pose.headQuat);
+      const quat = mine.piece.pose.headQuat, arm = mode === 3 ? pcArm(mine.piece.hold.grips[1], me.pose.hands[1], quat, (k) => Boolean(mine.piece.arms[k])) : 0;
+      if (arm < 0) return;
+      const { one, two, start } = pcGrips(mode, me.pose.hands[1], quat, arm);
       const tell = [setGrip(mine, 1, one), setGrip(mine, 0, two)];
       mine.piece.hold.order = [1, 0];
       for (const say of tell) say();
@@ -131,8 +138,10 @@ export function createCorpseHands({ corpses, me, onGrab, onPull, onRip }) {
       } else if (name === "cfree" && hold?.by === from && hold.grips[1 - hand]) { hold.grips[hand] = null; hold.order = [1 - hand]; hold.grips[1 - hand].z = null; }
       else if (name === "drop" && (!hold || hold.by === from)) corpses.dropped(data.t, data.i, data);
       else if (name === "crip" && hold?.by === from && piece.can.includes(data.m)) {
-        onRip(piece, data.m, [0, 1, 2].includes(data.k) ? data.k : 1, false);
-        corpses.rip(data.t, data.i, data.m, data.s < 0 ? -1 : 1, data.a === 0 ? [0, 1] : [1, 0]);
+        const arm = data.s === 0 ? 0 : 1;
+        if (data.m === 3 && !piece.arms[arm]) return;
+        onRip(piece, data.m, [0, 1, 2].includes(data.k) ? data.k : 1, false, arm);
+        corpses.rip(data.t, data.i, data.m, data.m === 3 ? arm : data.s < 0 ? -1 : 1, data.a === 0 ? [0, 1] : [1, 0]);
       }
     }
   };

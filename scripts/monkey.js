@@ -289,7 +289,7 @@ vec4 extendArm(vec4 p, float index) {
     const pull = this.damage && pose.pull?.k > 0 ? pose.pull : null;
     this.damage?.stretch(pull, this.size);
     this.armShift[0].set(0, 0, 0); this.armShift[1].set(0, 0, 0);
-    if (pull) {
+    if (pull && pull.mode !== 3) { // an arm just gets longer by itself
       const away = pull.v.clone().applyQuaternion(body);
       if (pull.mode === 2) this.armShift[pull.side > 0 ? 1 : 0].copy(away);
       this.setWorldPosition(head, head.getWorldPosition(new THREE.Vector3()).addScaledVector(away, pull.mode === 1 ? 1 : 0.5));

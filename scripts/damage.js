@@ -13,7 +13,8 @@ export const WOUND = {
   STRONG: 0.35,                   // a strong punch counts for this much extra
   ARM: 0.024                      // arms are thin, so they are never dented deeper than this
 };
-const SLOTS = WOUND.MOST + 1;       // the last one is for the stump of a neck
+const NECK = WOUND.MOST, SHOULDER = NECK + 1, SLOTS = SHOULDER + 2; // after the wounds: the stump of a neck, and of the left and right arm
+const ARM_STUMP = [1, -1].map((s) => ({ p: [s * 0.124, 0.557, 0], n: [-s, 0, 0], wide: 0.066, deep: 0.03 })), ARM_CUT = 0.112; // where an arm comes off, measured from the middle of the body
 const PARTS = ["Head", "Torso", "Arm_L", "Arm_R"], BONES = ["head", "spine", "upperarm_L", "upperarm_R"];
 const along = (list, level) => { const k = Math.min(level, list.length - 1), i = Math.min(Math.floor(k), list.length - 2); return list[i] + (list[i + 1] - list[i]) * (k - i); };
 const round = (v) => Math.round(v * 1000) / 1000;
@@ -139,27 +140,39 @@ vec3 fleshNormal(vec3 at, vec3 normal, float side) { // light catches the bumps 
 const NONE = { x: 0, y: 0, z: 0 };
 export function createDamage() {
   const cut = new THREE.Vector4(0, 0, 0, 9), pullBy = new THREE.Vector3(), pullAxis = new THREE.Vector4(), pullMid = new THREE.Vector4(0, 0, 0, 1), body = new THREE.Vector3(), head = new THREE.Vector3(), none = new THREE.Vector3();
-  let stump = null;
+  let stump = null, gone = [false, false], tug = [0, 0]; // gone: arms that came off; tug: how far they are being pulled, 0 to 1
+  const armCut = new THREE.Vector4(0, 0, 0, 9);
   const at = Array.from({ length: SLOTS }, () => new THREE.Vector4(0, 0, 0, 0)), into = Array.from({ length: SLOTS }, () => new THREE.Vector4(0, 0, 0, 0)), count = { value: 0 };
   let list = [];
+  const recount = () => { count.value = list.length + (stump ? 1 : 0) + [0, 1].filter((i) => gone[i] || tug[i] > 0).length; };
+  function shoulders() {
+    ARM_STUMP.forEach(({ p, n, wide, deep }, i) => { const k = gone[i] ? 1 : tug[i]; at[SHOULDER + i].set(...p, wide * Math.min(1, k * 1.15)); into[SHOULDER + i].set(...n, gone[i] ? deep : 0); });
+    recount();
+  }
   return {
     get list() { return list; },
     set(next) {
       list = next;
-      count.value = list.length + (stump ? 1 : 0);
-      at.forEach((v, i) => { if (i === SLOTS - 1) return; const w = list[i]; w ? v.set(...w.p, along(WOUND.RADIUS, w.level)) : v.set(0, 0, 0, 0); });
-      into.forEach((v, i) => { if (i === SLOTS - 1) return; const w = list[i]; w ? v.set(...w.n, along(WOUND.DEPTH, w.level)) : v.set(0, 0, 0, 0); });
+      recount();
+      at.forEach((v, i) => { if (i >= WOUND.MOST) return; const w = list[i]; w ? v.set(...w.p, along(WOUND.RADIUS, w.level)) : v.set(0, 0, 0, 0); });
+      into.forEach((v, i) => { if (i >= WOUND.MOST) return; const w = list[i]; w ? v.set(...w.n, along(WOUND.DEPTH, w.level)) : v.set(0, 0, 0, 0); });
     },
-    // A piece of a corpse (corpse.js): "left" and "right" halves, "body" without a head, "head".
+    // Which arms are gone: [left, right]. The wound where they were stays.
+    lose(arms) { gone = [Boolean(arms[0]), Boolean(arms[1])]; shoulders(); },
+    // A piece of a corpse (corpse.js): "left" and "right" halves, "body" without a head, "head", or one arm.
     tear(kind) {
+      if (kind.startsWith("arm")) { const s = kind === "arm-l" ? 1 : -1; armCut.set(-s, 0, 0, -ARM_CUT); return; }
       if (kind === "left") cut.set(-1, 0, 0, 0); else if (kind === "right") cut.set(1, 0, 0, 0); // the model faces us: its left is on the plus side
       if (kind === "body") stump = { p: [0, 0.614, 0], n: [0, -1, 0], wide: 0.078, deep: 0.03 };
       else if (kind !== "whole") stump = kind === "head" ? { p: [0, 0.599, 0], n: [0, 1, 0], wide: 0.08, deep: 0.026 } : { p: [0, 0.614, 0], n: [0, -1, 0], wide: 0.07, deep: 0.02 };
-      if (stump) { at[SLOTS - 1].set(...stump.p, stump.wide); into[SLOTS - 1].set(...stump.n, stump.deep); }
+      if (stump) { at[NECK].set(...stump.p, stump.wide); into[NECK].set(...stump.n, stump.deep); recount(); }
     },
     // The cheese pull: see solve() in hold.js. pull: null, or { mode, v: how far (body axes, metres), side, k: 0 to 1 }.
     stretch(pull, size) {
-      if (!pull || pull.k <= 0) { body.x = head.x = 0; return; }
+      const arm = pull?.mode === 3 ? pull.arm : -1, was = tug[0] + tug[1];
+      tug = [0, 1].map((i) => (i === arm ? Math.min(1, Math.max(0, pull.k)) : 0)); // the skin around the shoulder gives way bit by bit
+      if (was || arm >= 0) shoulders();
+      if (!pull || pull.k <= 0 || arm >= 0) { body.x = head.x = 0; return; }
       const thin = Math.min(0.5, 0.5 * pull.k ** 0.8), { x, y, z } = pull.v ?? NONE;
       pullBy.set(-x, y, -z).divideScalar(size);
       if (pull.mode === 1) { pullAxis.set(0, 1, 0, 0.49); pullMid.set(0, 0.6, 0, 0.17); body.set(1, 0, thin); head.set(1, 1, thin); }
@@ -168,7 +181,7 @@ export function createDamage() {
     // Changes the shader of one part of the body.
     shader(shader, { name, bindMatrix }) {
       const part = name === "Torso" ? body : ["Head", "Nose", "Eye_L", "Eye_R", "Ear_L", "Ear_R"].includes(name) ? head : none;
-      Object.assign(shader.uniforms, { cut: { value: name === "Torso" ? cut : new THREE.Vector4(0, 0, 0, 9) }, pullBy: { value: pullBy }, pullAxis: { value: pullAxis }, pullMid: { value: pullMid }, pullPart: { value: part } });
+      Object.assign(shader.uniforms, { cut: { value: name === "Torso" ? cut : name.startsWith("Arm_") ? armCut : new THREE.Vector4(0, 0, 0, 9) }, pullBy: { value: pullBy }, pullAxis: { value: pullAxis }, pullMid: { value: pullMid }, pullPart: { value: part } });
       const arm = name.startsWith("Arm_") || name.startsWith("Hand_");
       Object.assign(shader.uniforms, { woundBack: { value: new THREE.Matrix3().setFromMatrix4(bindMatrix).invert() }, woundAt: { value: at }, woundIn: { value: into }, wounds: count, woundMost: { value: arm ? WOUND.ARM : 1 }, woundDown: { value: new THREE.Vector3(arm ? (name.endsWith("L") ? 1 : -1) : 0, arm ? 0 : -1, 0) } });
       shader.vertexShader = shader.vertexShader.replace("void main() {", `${VERTEX}\nvoid main() {`)

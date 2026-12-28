@@ -96,7 +96,7 @@ class Barrel {
   balls() { return [this.now[RING * 2], this.now[RING * 2 + 1]]; }
 }
 
-// makeBarrel(kind): a new picture of one. me: { id, pose, able(): may I hold anything now?, busy(hand): is that hand full of gronk?, send(data), clear(a, b), here() }.
+// makeBarrel(kind): a new picture of one. me: { id, pose, able(): may I hold anything now?, busy(hand): is that hand full of gronk?, send(data), clear(a, b), here(), main(): the hand a PC player uses, -1 = none }.
 // players(): [{ id, pose, size }] everybody else on this map. handsOf(id): the hands of a player. onBoom(p, by): it exploded, by = whose game said so. onGrab(hand).
 export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom, onGrab = () => {} }) {
   const all = new Map(), mine = [null, null], pulled = [false, false], trail = [[], []];
@@ -248,10 +248,12 @@ export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom,
     left(id) { for (const x of [...all.values()]) if (x.owner === id) remove(x.id); else if (x.hold?.by === id) { x.hold = null; x.wake(); } else if (x.driver === id) x.driver = x.owner; },
     clear() { for (const id of [...all.keys()]) remove(id); },
     // What a click would do on a PC: "pick", "toss" or null.
-    offer: (aim) => (!me.able() ? null : mine[1] ? "toss" : ahead(aim) ? "pick" : null),
+    offer: (aim) => (!me.able() || me.main() < 0 ? null : mine[me.main()] ? "toss" : ahead(aim) ? "pick" : null),
     click(aim) {
-      if (mine[1]) letGo(1, V(aim.x, aim.y, aim.z).multiplyScalar(OBJECTS.THROW_PC).add(V(0, 0.9, 0)));
-      else if (me.able()) { const found = ahead(aim); if (found) take(1, found, aim); }
+      const main = me.main();
+      if (main < 0) return;
+      if (mine[main]) letGo(main, V(aim.x, aim.y, aim.z).multiplyScalar(OBJECTS.THROW_PC).add(V(0, 0.9, 0)));
+      else if (me.able()) { const found = ahead(aim); if (found) take(main, found, aim); }
     },
     receive(data, from) {
       const x = all.get(data?.id), known = (l) => good(l, 3, 500), turn = (l) => good(l, 4, 1.1) && Math.hypot(...l) > 0.5;

@@ -18,7 +18,7 @@ import { createSmoother, moved, packPose, unpackPose } from "./netcode.js";
 import { BIG, FUR, RICTUS_SIZE, createRictus, loadRictus } from "./rictus.js";
 import { createButtons } from "./buttons.js";
 import { createPvp } from "./pvp.js";
-import { follow, heldHand, limpHand, shoulderOf, solve, unpackGrip } from "./hold.js";
+import { HOLD, follow, heldHand, limpHand, shoulderOf, solve, unpackGrip } from "./hold.js";
 import { KINDS, createCorpses } from "./corpse.js";
 import { createCorpseHands } from "./corpse_hands.js";
 import { createObjects } from "./objects.js";
@@ -30,6 +30,7 @@ import { createDesktop } from "./desktop.js";
 var SMOOTH_TURN = Math.PI / 6; // radians per second for each step of TURN SPEED
 var CURL_SPEED = 18;
 const RICTUS_FAST = 1.18;                              // how much faster than a gronk Rictus runs on a PC
+const SHUFFLE = 1.1;                                   // VR: how fast a gronk without arms gets along, in metres per second
 const HIGHER = 1.38, LOWER = 0.72;                     // Rictus hears gronks higher, gronks hear Rictus lower
 var UP2 = new THREE3.Vector3(0, 1, 0);
 async function isVRSupported() {
@@ -85,7 +86,7 @@ async function createGame(container, options) {
     onLeave() { net.leave(); },
     voice: () => voice.status()
   });
-  const desktop = createDesktop({ canvas: renderer.domElement, computer, gates, buttons, offer: (aim) => (objects.full ? objects : corpseHands.full ? corpseHands : pvp.full ? pvp : null)?.offer(aim) ?? (objects.full || corpseHands.full || pvp.full ? null : pvp.offer(aim) ?? corpseHands.offer(aim) ?? objects.offer(aim)), canStrike: (aim) => pvp.canStrike(aim), onMenu: () => leavePC() }); // playing without a headset
+  const desktop = createDesktop({ canvas: renderer.domElement, computer, gates, buttons, offer: (aim) => (objects.full ? objects : pvp.full ? pvp : corpseHands.full ? corpseHands : null)?.offer(aim) ?? (objects.full || corpseHands.full || pvp.full ? null : pvp.offer(aim) ?? corpseHands.offer(aim) ?? objects.offer(aim)), canStrike: (aim) => pvp.canStrike(aim), onMenu: () => leavePC() }); // playing without a headset
   // ---- Online rooms (net.js): the other players' monkeys ----
   const remotes = new Map(); // id -> { monkey, smoother, pose, form, seen() }
   const remotePose = () => ({ headPos: new THREE3.Vector3, headQuat: new THREE3.Quaternion, hands: [null, null], spare: [emptyHand(), emptyHand()] });
@@ -118,7 +119,8 @@ async function createGame(container, options) {
             pvp.introduce();
             objects.introduce();
             const mine = corpses.pack(net.id);
-            if (mine) net.sendEvent("corpse", { ...mine, w: packWounds(corpses.all.get(net.id).wounds), h: corpses.all.get(net.id).color });
+            const { wounds, color: fur } = corpses.all.get(net.id) ?? corpses.all.get(`${net.id}:0`) ?? corpses.all.get(`${net.id}:1`) ?? {};
+            if (mine) net.sendEvent("corpse", { ...mine, w: packWounds(wounds), h: fur });
           }, 1500);
         } else {
           if (remote.form !== what) { // became somebody else
@@ -138,7 +140,7 @@ async function createGame(container, options) {
     },
     onEvent(name, data, from) {
       if (name === "voice") { void voice.receive(from, data); return; }
-      if (["grab", "held", "throw", "loose", "splat", "punch", "hurt", "wounds", "free", "rip", "torn"].includes(name)) {
+      if (["grab", "held", "throw", "loose", "splat", "punch", "hurt", "wounds", "free", "rip", "torn", "arm"].includes(name)) {
         const remote = remotes.get(from), last = remote && pullOf(from); // as it was drawn, before pvp.js forgets it
         pvp.receive(name, data, from);
         const kind = [0, 1, 2].includes(data?.k) ? data.k : 0;
@@ -159,7 +161,9 @@ async function createGame(container, options) {
       if (name === "obj") { if (data && remotes.has(from)) objects.receive(data, from); return; }
       if (["cgrab", "cfree", "drop", "crip"].includes(name)) { if (Number.isInteger(data?.i) && remotes.has(from)) corpseHands.receive(name, data, from); return; }
       if (name === "corpse") { // somebody died before we came in
-        if (!corpses.all.has(from) && Array.isArray(data?.r) && data.r.length && data.r.length <= 3) corpses.add(from, { color: /^#[0-9a-f]{6}$/i.test(data.h) ? data.h : "#555555", wounds: unpackWounds(data.w) ?? [], kinds: Array.isArray(data.k) && data.k.length === data.r.length && data.k.every((k) => KINDS.includes(k)) ? data.k : data.r.map(() => "whole"), starts: data.r, age: Number.isFinite(data.a) ? Math.max(0, data.a) : 0 });
+        const look = { color: /^#[0-9a-f]{6}$/i.test(data?.h) ? data.h : "#555555", wounds: unpackWounds(data?.w) ?? [] }, old = (a) => (Number.isFinite(a) ? Math.max(0, a) : 0);
+        if (Array.isArray(data?.x)) for (const x of data.x.slice(0, 2)) { const i = x?.i === 0 ? 0 : 1; if (!corpses.all.has(`${from}:${i}`)) corpses.addArm(from, i, { ...look, start: x, age: old(x?.a) }); }
+        if (!corpses.all.has(from) && Array.isArray(data?.r) && data.r.length && data.r.length <= 3) corpses.add(from, { ...look, losts: Array.isArray(data.o) ? data.r.map((_, i) => [0, 1].map((k) => data.o[i]?.[k] === 1)) : null, kinds: Array.isArray(data.k) && data.k.length === data.r.length && data.k.every((k) => KINDS.includes(k)) ? data.k : data.r.map(() => "whole"), starts: data.r, age: old(data.a) });
         return;
       }
       if (name === "rictus") { if (from === leader()) rictus.brain.copy(data); return; }
@@ -224,7 +228,7 @@ async function createGame(container, options) {
       if (caught) rictus.held(victim.time, target.headPos); else target.headPos.fromArray(now.head);
       target.headQuat.fromArray(now.headQ);
       now.hands.forEach((hand, i) => {
-        if (!hand) { target.hands[i] = null; return; }
+        if (!hand || remote.lost?.[i]) { target.hands[i] = null; return; }
         const spare = target.spare[i];
         spare.pos.fromArray(hand.pos); spare.quat.fromArray(hand.quat); spare.curls = hand.curls;
         target.hands[i] = spare;
@@ -246,7 +250,7 @@ async function createGame(container, options) {
       remote.shown ??= { pos: target.headPos.clone(), quat: target.headQuat.clone() };
       if (now.pos) { remote.shown.time = (remote.shown.time ?? 0) + dt; follow(now, remote.shown.pos, remote.shown.quat, dt, remote.shown.time, 20); target.headPos.copy(remote.shown.pos); target.headQuat.copy(remote.shown.quat); }
       else { // by one arm: their own game knows best how they swing, as long as the arm can reach
-        const { palm, u } = now.arms[now.rope], long = 0.4 * u + 0.12, off = wanted.subVectors(shoulderOf(now.rope, target.headPos, target.headQuat, null, shoulder), palm);
+        const { palm, u } = now.ropes[now.rope], long = 0.4 * u + 0.12 + (now.pull?.k ?? 0) * HOLD.RIP_ARM, off = wanted.subVectors(shoulderOf(now.rope, target.headPos, target.headQuat, null, shoulder), palm);
         if (off.length() > long) target.headPos.add(off.setLength(off.length() - long).negate());
         remote.shown.pos.copy(target.headPos); remote.shown.quat.copy(target.headQuat);
       }
@@ -301,6 +305,12 @@ async function createGame(container, options) {
     rictus.blood.splash({ x: p.x + n.x * 0.15, y: p.y, z: p.z + n.z * 0.15 }, rictus.nav.floor(p.x + n.x * 0.15, 0, p.z + n.z * 0.15, 6) ?? 0);
     rictus.blood.wall(p, n);
   }
+  // An arm came off: less blood than a death, and a higher sound. eyes, turn: the body it came from.
+  function tearArm(eyes, turn, arm) {
+    const at = shoulderOf(arm, eyes, turn, null, wanted).clone();
+    void rictus.sounds.play("basic_kill_2.wav", at, { loud: 0.7, pitch: 1.22 + Math.random() * 0.1 });
+    rictus.blood.splash(at, rictus.nav.floor(at.x, 0, at.z, 6) ?? 0, 0.55);
+  }
   // Torn apart: blood where it came off.
   function tear(eyes, turn, mode, kind) {
     const at = wanted.set(0, mode === 1 ? -0.14 : -0.32, 0.1).applyQuaternion(turn).add(eyes).clone(), ground = rictus.nav.floor(at.x, 0, at.z, 6) ?? 0;
@@ -313,19 +323,19 @@ async function createGame(container, options) {
   const corpseHands = createCorpseHands({
     corpses, onGrab: (hand) => buzz(hand, 0.75, 90), onPull: shake,
     me: { id: net.id, get pose() { return pose; }, clear, able: () => form === "rictus" && place === "sandbox" && !dying && !introActive && !trip, busy: (hand) => Boolean(pvp.holding?.grips[hand]) || objects.holding(hand), send: (name, data) => net.sendEvent(name, data) },
-    onRip({ pose: last }, mode, kind, mine) {
-      if (place === "sandbox") tear(last.headPos, last.headQuat, mode, kind);
+    onRip({ pose: last }, mode, kind, mine, arm) {
+      if (place === "sandbox") mode === 3 ? tearArm(last.headPos, last.headQuat, arm) : tear(last.headPos, last.headQuat, mode, kind);
       if (mine) for (const hand of [0, 1]) buzz(hand, 1, 350);
     }
   });
   // A player died in SANDBOX: the body stays. start: see corpse() in pvp.js.
-  function leave(id, { monkey, color, pose: last }, start, torn = {}, pull = null) {
+  function leave(id, { monkey, color, pose: last, lost }, start, torn = {}, pull = null) {
     if (!start) return;
     const starts = [start];
     if (torn.mode === 1 && pull && Array.isArray(start.p) && Array.isArray(start.q)) { const up = wanted.copy(pull.v).applyQuaternion(sentTurn.fromArray(start.q)); starts.push({ ...start, p: start.p.map((v, i) => v + up.getComponent(i)) }); } // the head was already up there
-    corpses.add(id, { color, wounds: monkey.damage?.list ?? [], starts, hands: last.hands.map((h) => h && h.pos.clone()), ...torn });
+    corpses.add(id, { color, wounds: monkey.damage?.list ?? [], lost, starts, hands: last.hands.map((h) => h && h.pos.clone()), ...torn });
   }
-  const leaveMine = (c, torn, pull) => leave(net.id, { monkey: bodies.gronk, color: colorNow, pose }, c, torn, pull);
+  const leaveMine = (c, torn, pull) => leave(net.id, { monkey: bodies.gronk, color: colorNow, pose, lost: pvp.lost.slice() }, c, torn, pull);
   function clear(a, b) { return !rictus.nav.hit(a, b, MAP_BOXES); } // nothing in between?
   // ---- Barrels (objects.js) and what happens when a red one goes off ----
   const explosions = createExplosions(scene);
@@ -334,7 +344,7 @@ async function createGame(container, options) {
     me: {
       id: net.id, get pose() { return pose; }, clear, here: () => place === "sandbox",
       able: () => place === "sandbox" && !dying && !introActive && !trip && !pvp.held && !pvp.tip && !pvp.flying,
-      busy: (hand) => Boolean(pvp.holding?.grips[hand]) || corpseHands.holding(hand), body: () => ({ pose, size: state.size, vel: state.vel }), send: (data) => net.sendEvent("obj", data)
+      busy: (hand) => Boolean(pvp.holding?.grips[hand]) || corpseHands.holding(hand), body: () => ({ pose, size: state.size, vel: state.vel }), main: () => desktop.main, send: (data) => net.sendEvent("obj", data)
     },
     players: () => (function* () { for (const r of remotes.values()) if (r.seen() && placeOf(r.pose.headPos.x) === "sandbox") yield { pose: r.pose, size: r.form === "rictus" ? BIG : 1 }; })(),
     onGrab(hand) { buzz(hand, 0.5, 50); },
@@ -368,6 +378,7 @@ async function createGame(container, options) {
       const mine = id === "", monkey = mine ? bodies.gronk : remotes.get(id)?.monkey;
       if (!monkey?.damage) return;
       monkey.damage.set(wounds);
+      monkey.damage.lose((mine ? pvp.lost : remotes.get(id).lost) ?? [false, false]);
       if (!news || place !== "sandbox") return;
       const at = woundPlace(monkey, wounds[news.newest]), ground = rictus.nav.floor(at.x, 0, at.z, 6) ?? 0, dead = news.kind >= 0;
       if (news.by !== net.id && news.by !== "boom") thump(at);
@@ -377,6 +388,15 @@ async function createGame(container, options) {
         const torn = news.mode ? { mode: news.mode } : {}; if (mine) { leaveMine(news.c, torn); dying = { time: 0, splat: true }; } else { leave(id, remotes.get(id), news.c, torn); remotes.get(id).gone = 1.7; }
       }
       if (mine) { for (const hand of [0, 1]) buzz(hand, 1, dead ? 400 : 220); if (!dead) fade = Math.max(fade, 0.6); } // a blink of darkness, which also makes falling over easier on the stomach
+    },
+    onArm(id, { arm, by, h, g, c }) { // an arm came off, but they live on
+      const mine = id === "", who = mine ? { monkey: bodies.gronk, color: colorNow, pose, lost: pvp.lost } : remotes.get(id), grip = unpackGrip(g), eyes = who.pose.headPos.clone(), turn = who.pose.headQuat.clone();
+      who.monkey.damage?.lose(who.lost);
+      who.pose.hands[arm] = null;
+      corpses.addArm(mine ? net.id : id, arm, { color: who.color, wounds: who.monkey.damage?.list ?? [], start: c, hold: grip && { by, grips: [0, 1].map((k) => (k === h ? grip : null)), order: [h], time: 0.4 } });
+      if (place === "sandbox") tearArm(eyes, turn, arm);
+      if (mine || by === net.id) for (const hand of [0, 1]) buzz(hand, 1, 350);
+      if (mine) fade = Math.max(fade, 0.5);
     },
     onStand() { resetHands(state); state.history = []; state.wasTouching = false; }
   });
@@ -396,7 +416,7 @@ async function createGame(container, options) {
     pose.hands.forEach((hand, i) => { if (hand) limpHand(hand, hang.hands[i], shoulderOf(i, pose.headPos, pose.headQuat, hang.pull, shoulder), hang.k); });
   }
   // How far the eyes are pulled away from the body.
-  const stretched = (out) => (pose.pull?.k > 0 ? out.copy(pose.pull.v).multiplyScalar(pose.pull.mode === 1 ? 1 : 0.5).applyQuaternion(pose.headQuat) : out.set(0, 0, 0));
+  const stretched = (out) => (pose.pull?.k > 0 && pose.pull.mode !== 3 ? out.copy(pose.pull.v).multiplyScalar(pose.pull.mode === 1 ? 1 : 0.5).applyQuaternion(pose.headQuat) : out.set(0, 0, 0));
   // Knocked over: the body lies on its back with the arms thrown out, whatever the player does. tip: see pvp.js.
   const VIEW = 0.85;                                   // how far the player's own view tips back, in radians. Less than lying flat (1.57), so Rictus stays in sight
   const tilt = new THREE3.Quaternion, flat = new THREE3.Quaternion, side = new THREE3.Vector3, limp = new THREE3.Vector3, limpTurn = new THREE3.Quaternion, axes = [new THREE3.Vector3, new THREE3.Vector3, new THREE3.Vector3], frame3 = new THREE3.Matrix4;
@@ -596,6 +616,7 @@ async function createGame(container, options) {
     [0, 0, 0]
   ];
   const yawQuat = new THREE3.Quaternion;
+  const lookYaw = (turn) => { const { x, z } = front.set(0, 0, -1).applyQuaternion(turn); return Math.atan2(-x, -z); };
   const tmp = new THREE3.Vector3;
   let lastHead = null; // where the headset is in the room, turned with the player
   const pulls = [false, false]; // are the triggers down? [left, right]
@@ -621,6 +642,8 @@ async function createGame(container, options) {
     if (!space || !viewer)
       return;
     if (dying) stepDying(dt);
+    const { lost } = pvp;
+    state.arms = 2 - Number(lost[0]) - Number(lost[1]);
     lastHead = new THREE3.Vector3().copy(viewer.transform.position).applyAxisAngle(UP2, yaw);
     const input = { head: toWorldAxes(viewer.transform.position), hands: [null, null] };
     pulls[0] = pulls[1] = false;
@@ -640,6 +663,10 @@ async function createGame(container, options) {
       const mine = curls[index];
       for (let f = 0;f < 3; f++)
         mine[f] += ((targets[f] ?? 0) - mine[f]) * blend;
+      if (index === 0 && !state.arms && state.grounded && !introActive && !dying) { // no arms left: the left stick still lets them shuffle along
+        const push = tmp.set(pad.axes[2] ?? 0, 0, pad.axes[3] ?? 0);
+        if (push.length() > 0.2) { const { x, z } = push.clampLength(0, 1).multiplyScalar(SHUFFLE).applyAxisAngle(UP2, lookYaw(pose.headQuat)); state.vel.x = x; state.vel.z = z; }
+      }
       if (index === 1 && !introActive && !dying && !pvp.tip) {
         const stick = pad.axes[2] ?? 0;
         // Turn around the head, so the view does not slide sideways.
@@ -665,9 +692,10 @@ async function createGame(container, options) {
     }
     for (let i = 0;i < 2; i++) {
       const grip = grips[i];
-      input.hands[i] = grip ? toWorldAxes(grip.transform.position) : null;
+      input.hands[i] = grip && !lost[i] ? toWorldAxes(grip.transform.position) : null;
     }
-    stepWorld(dt, input, state.hands.map((h) => (h.init && !dying && !pvp.tip && !pvp.hang ? h.pos : null)), (boxes, free) => {
+    const able = !dying && !pvp.tip && !pvp.hang, face = able && !state.arms ? front.set(0, -0.04, -0.12).applyQuaternion(pose.headQuat).add(pose.headPos).clone() : null; // without arms: press buttons with your face
+    stepWorld(dt, input, face ? [face, null] : state.hands.map((h) => (h.init && able ? h.pos : null)), (boxes, free) => {
       if (free) advancePlayer(introActive, state, input, boxes, dt, home(), stepPlayer);
       else carryHands(input);
     });
@@ -681,7 +709,7 @@ async function createGame(container, options) {
     for (let i = 0;i < 2; i++) {
       const grip = grips[i];
       const hand = state.hands[i];
-      if (introActive || !grip || !hand.init) {
+      if (introActive || !grip || !hand.init || lost[i]) {
         pose.hands[i] = null;
         continue;
       }
@@ -705,6 +733,8 @@ async function createGame(container, options) {
   function stepPC(dt) {
     if (dying) { stepDying(dt); desktop.caught(dt); }
     if (pvp.tip || pvp.held) desktop.stunned(dt, Boolean(pvp.tip));
+    const { lost } = pvp;
+    state.arms = 2 - Number(lost[0]) - Number(lost[1]); desktop.setArms(lost);
     yaw = desktop.look(yaw);
     const input = { head: { x: 0, y: WALK.EYES * state.size, z: 0 }, hands: [null, null] };
     stepWorld(dt, input, introActive || dying || pvp.tip || pvp.hang ? [null, null] : desktop.press(state, yaw, dt), (boxes, free) => {
@@ -712,16 +742,16 @@ async function createGame(container, options) {
       if (free) yaw = desktop.move(state, boxes, dt, yaw);
       desktop.head(state, yaw, dt, pose.headPos, pose.headQuat);
       desktop.hands(state, yaw, dt, pose.headPos, boxes, handPoses, pvp.full || objects.full || corpseHands.full);
-      if (pvp.tip || pvp.hang) for (const hand of state.hands) hand.touching = false;
+      state.hands.forEach((hand, i) => { if (pvp.tip || pvp.hang || lost[i]) hand.touching = false; });
     });
     // A click takes hold of the gronk you look at, the next one throws it.
     const aim = desktop.aim(yaw).clone();
     const fist = !introActive && !dying && desktop.takePunch(form === "rictus" && place === "sandbox" && !pvp.pulling && !corpseHands.pulling, pvp.full || objects.full || corpseHands.full);
     if (fist) pvp.strike(aim, state.vel.x * aim.x + state.vel.y * aim.y + state.vel.z * aim.z, fist.hand);
     if (desktop.takeClick()) {
-      const can = objects.full || corpseHands.full ? null : pvp.offer(aim);
+      const can = objects.full || (corpseHands.full && !pvp.full) ? null : pvp.offer(aim);
       if (can) pulls[1] = can === "grab";
-      else if (corpseHands.full || (!objects.full && corpseHands.offer(aim))) corpseHands.click(aim);
+      else if (!pvp.full && (corpseHands.full || (!objects.full && corpseHands.offer(aim)))) corpseHands.click(aim);
       else if (!pvp.full) objects.click(aim);
     }
     if (introActive || dying) {
@@ -732,9 +762,9 @@ async function createGame(container, options) {
         hand.quat.setFromAxisAngle(tmp.set(1, 0, 0), 0.9).premultiply(pose.headQuat);
       });
     }
-    pose.hands[0] = introActive ? null : handPoses[0]; pose.hands[1] = introActive ? null : handPoses[1];
+    for (const i of [0, 1]) pose.hands[i] = introActive || lost[i] ? null : handPoses[i];
     if (!introActive) {
-      if (pvp.holding) { pvp.pcPull(desktop.pulling); if (!dying) pvp.pcHands(dt, handPoses); }
+      if (pvp.holding) { if (desktop.pulling === null) corpseHands.pcPull(null); pvp.pcPull(desktop.pulling); if (pvp.pulling) corpseHands.free(); if (!dying) pvp.pcHands(dt, handPoses); }
       else if (corpseHands.full) { corpseHands.pcPull(desktop.pulling); corpseHands.pcHands(dt, handPoses); }
       pvp.update(dt, pulls, aim);
       if (!pvp.full) pulls[1] = false;

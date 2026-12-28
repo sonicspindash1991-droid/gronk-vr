@@ -295,22 +295,30 @@ wallLantern("-z", -19.15, 1.75, 8); wallLantern("-z", -15.08, 1.75, 8);
 
 // ================= Game-mode hall =================
 // A podium for each game mode. Without a mode it says WIP and holds a crate.
-// mode: { name, statue: the colour of the gronk on top, size: how many times bigger than a player, float: how high its hands hang above the podium, id: what its PLAY button does (game.js) }.
+// mode: { name, who: "undertow" for her statue instead of a gronk, statue: the colour of the gronk on top, size: how many times bigger than a player, float: how high its hands hang above the podium,
+//   id: what its PLAY button does (game.js); without it there is no button yet }.
 function podium(x, z, yaw, color, light, mode = null) {
   prop("podium", x, 0, z, yaw, { paint: `glow_${color}` });
   prop("podium_lamp", x, 3.4, z, yaw, { paint: `glow_${color}` });
   if (!mode) crate(x, 0.66, z, 0.92, yaw + 24);
-  else { // the body and the head of the statue
+  else if (mode.who === "undertow") { // her body, her head, and one arm on each side
+    const { size: s, float } = mode, low = 0.66 + float, along = Math.abs(Math.cos(rad(yaw))) > 0.5;
+    solid([x, low + 0.62 * s, z], [0.42 * s, 0.6 * s, 0.42 * s]);
+    solid([x, low + 1.05 * s, z], [0.44 * s, 0.4 * s, 0.44 * s]);
+    for (const side of [-1, 1]) solid([x + (along ? side * 0.42 * s : 0), low + 0.45 * s, z + (along ? 0 : side * 0.42 * s)], [0.2 * s, 0.9 * s, 0.2 * s]);
+  } else { // the body and the head of the statue
     const low = 0.66 + mode.float, s = mode.size;
     solid([x, low + 0.36 * s, z], [0.36 * s, 0.44 * s, 0.36 * s]);
     solid([x, low + 0.74 * s, z], [0.32 * s, 0.31 * s, 0.32 * s]);
+  }
+  if (mode?.id) {
     BUTTONS.push({ id: mode.id, x: x + Math.sin(rad(yaw)) * 1.137, y: 0.31, z: z + Math.cos(rad(yaw)) * 1.137, yaw: rad(yaw), words: "PLAY", prompt: "to Play" }); // on the panel in podium.obj
   }
   PODIUMS.push({ x, y: 0.66, z, yaw: rad(yaw), color, text: mode?.name ?? "WIP", mode });
   glow(x, 3.1, z, light, 2.4, 6);
   glow(x + Math.sin(rad(yaw)) * 0.9, 0.95, z + Math.cos(rad(yaw)) * 0.9, light, 0.35, 3);
 }
-podium(8.25, -7.0, -90, "blue", "#5da2ff");
+podium(8.25, -7.0, -90, "blue", "#5da2ff", { name: "DON'T SPLASH", who: "undertow", size: 1.78, float: 0 }); // not playable yet
 podium(8.25, -2.75, -90, "green", "#9dff3c", { name: "SANDBOX", statue: "#a4ff3a", size: 2.3, float: 0.2, id: "sandbox" });
 podium(-3.9, -3.3, 90, "red", "#ff5a4a");
 podium(-3.9, -7.3, 90, "orange", "#ffa63c");

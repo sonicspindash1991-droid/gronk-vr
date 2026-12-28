@@ -1,11 +1,12 @@
 // What stays behind of a gronk that died in SANDBOX: a limp body that falls over and lies there, whole or in pieces.
 // Rictus can pick the pieces up and pull them apart again: corpse_hands.js.
 // It stays until that player dies again, or for LASTS seconds. Every player's game lets it fall by itself.
+// An arm that came off is a piece of its own: it is listed as "player id:0" (left) or "player id:1" (right), also when that player is still alive.
 import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
 import { depenetrate } from "./locomotion.js";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
-import { HEAD, SHOULDERS, TORSO as CHEST, follow, heldHand, limpHand, shoulderOf, solve, spotAhead, spotNear } from "./hold.js";
+import { ARM_L, HEAD, LIMB, SHOULDERS, TORSO as CHEST, follow, heldHand, limpHand, looseArm, pointing, shoulderGrip, shoulderOf, solve, spotAhead, spotNear } from "./hold.js";
 
 export const LASTS = 120;       // seconds
 export const KINDS = ["whole", "body", "head", "left", "right"];
@@ -17,19 +18,22 @@ const a = V(), b = V(), c = V(), n = V(), q = new THREE.Quaternion(), m1 = new T
 const TORSO = [[-0.09, -0.26, 0.117, 0.1], [0.09, -0.26, 0.117, 0.1], [0, -0.45, 0.117, 0.108]];
 const HALF = (s) => [[s * 0.075, -0.24, 0.075, 0.062], [s * 0.075, -0.24, 0.16, 0.062], [s * 0.075, -0.48, 0.117, 0.068]];
 const SKULL = [[0, 0.09, 0.117, 0.09], [-0.075, -0.03, 0.06, 0.09], [0.075, -0.03, 0.06, 0.09], [0, -0.03, 0.19, 0.09]];
-const SHAPES = { whole: [...TORSO, [0, 0.02, 0.115, 0.16]], body: TORSO, head: SKULL, left: HALF(-1), right: HALF(1) };
+const STICK = (i) => { const { x, y, z } = SHOULDERS[i], s = i ? 1 : -1; return [[x, y, z, 0.05], [x + s * LIMB, y, z, 0.05], [x + (s * LIMB) / 2, y - 0.045, z, 0.045]]; };
+const ARMS = ["arm-l", "arm-r"];
+const SHAPES = { "arm-l": STICK(0), "arm-r": STICK(1), whole: [...TORSO, [0, 0.02, 0.115, 0.16]], body: TORSO, head: SKULL, left: HALF(-1), right: HALF(1) };
 // Which pieces there are: mode 0 = whole, 1 = the head came off, 2 = torn in half. side: the side that was pulled away.
 const piecesOf = (mode, side) => (mode === 1 ? ["body", "head"] : mode === 2 ? [side > 0 ? "left" : "right", side > 0 ? "right" : "left", "head"] : ["whole"]);
 
-// What can still be pulled off: 1 = the head, 2 = one half from the other.
-const CAN = { whole: [1, 2], body: [2], head: [], left: [], right: [] };
+// What can still be pulled off: 1 = the head, 2 = one half from the other. Every piece with arms can also lose those (3).
+const CAN = { whole: [1, 2], body: [2] };
 // Which balls of a living gronk (BODY in hold.js) this piece still has, for grabbing it.
-const KEEP = { whole: () => true, body: ([, , , , part]) => part === CHEST, head: ([, , , , part]) => part === HEAD, left: ([x, , , , part]) => part === CHEST && x <= 0, right: ([x, , , , part]) => part === CHEST && x >= 0 };
+const KEEP = { "arm-l": () => false, "arm-r": () => false, whole: () => true, body: ([, , , , part]) => part === CHEST, head: ([, , , , part]) => part === HEAD, left: ([x, , , , part]) => part === CHEST && x <= 0, right: ([x, , , , part]) => part === CHEST && x >= 0 };
 
 // Bits of bone that stick out where it was torn.
 function bones(kind) {
   const parts = [], knob = (x, y, z, sx, sy, sz) => parts.push(new THREE.SphereGeometry(1, 9, 7).scale(sx, sy, sz).translate(x, y, z));
   if (kind === "head") for (let i = 0; i < 3; i++) knob(0.004 * i, -0.135 - i * 0.03, 0.117 + 0.006 * i, 0.024 - i * 0.002, 0.013, 0.022 - i * 0.002);
+  else if (ARMS.includes(kind)) { const s = kind === "arm-r" ? 1 : -1; parts.push(new THREE.CapsuleGeometry(0.014, 0.05, 4, 9).rotateZ(Math.PI / 2).translate(s * 0.135, -0.2, 0.117)); knob(s * 0.108, -0.192, 0.117, 0.021, 0.02, 0.02); knob(s * 0.112, -0.212, 0.119, 0.017, 0.015, 0.017); }
   else if (kind === "body") for (let i = 0; i < 2; i++) knob(0, -0.118 + i * 0.027, 0.117, 0.025, 0.013, 0.023);
   else {
     const s = kind === "left" ? 1 : -1; // the torn side faces the other half
@@ -47,21 +51,25 @@ function boneMesh(kind) {
 }
 
 class Piece {
-  constructor(kind, monkey, scene) {
-    Object.assign(this, { kind, monkey, scene, shape: SHAPES[kind], hold: null, awake: true, still: 0, rest: 0, boxes: null, boxesAt: null });
+  // lost: which arms are gone, [left, right].
+  constructor(kind, monkey, scene, lost = [false, false]) {
+    Object.assign(this, { kind, monkey, scene, shape: SHAPES[kind], hold: null, awake: true, still: 0, rest: 0, boxes: null, boxesAt: null, limb: ARMS.indexOf(kind), lost: [Boolean(lost[0]), Boolean(lost[1])] });
     this.points = this.shape.map(() => ({ now: V(), old: V() }));
-    this.arms = [0, 1].map((i) => (kind === "head" || (kind === "left" && i === 1) || (kind === "right" && i === 0) ? null : { now: V(), old: V() }));
+    this.arms = [0, 1].map((i) => (kind === "head" || this.limb >= 0 || lost[i] || (kind === "left" && i === 1) || (kind === "right" && i === 0) ? null : { now: V(), old: V() }));
     this.pairs = [];
     this.shape.forEach((p, i) => this.shape.forEach((r, k) => { if (k > i) this.pairs.push([i, k, Math.hypot(p[0] - r[0], p[1] - r[1], p[2] - r[2])]); }));
-    this.pose = { headPos: V(), headQuat: new THREE.Quaternion(), hands: this.arms.map((arm) => arm && { pos: V(), quat: new THREE.Quaternion(), curls: [0.2, 0.25, 0.3] }) };
+    this.pose = { headPos: V(), headQuat: new THREE.Quaternion(), hands: this.arms.map((arm, i) => (arm || i === this.limb ? { pos: V(), quat: new THREE.Quaternion(), curls: [0.2, 0.25, 0.3] } : null)) };
     this.middle = this.shape.reduce((sum, p) => sum.add(a.set(p[0], p[1], p[2])), V()).divideScalar(this.shape.length);
     this.bones = kind === "whole" ? null : boneMesh(kind);
     scene.add(monkey.group);
     if (this.bones) scene.add(this.bones);
-    monkey.show({ head: kind === "whole" || kind === "head", torso: kind !== "head" });
+    monkey.show({ head: kind === "whole" || kind === "head", torso: kind !== "head" && this.limb < 0 });
     monkey.damage?.tear(kind);
+    this.scar();
   }
-  get can() { return CAN[this.kind]; }
+  // Shows where its arms were.
+  scar() { this.monkey.damage?.lose([this.lost[0] && this.kind !== "right" && this.kind !== "head", this.lost[1] && this.kind !== "left" && this.kind !== "head"]); }
+  get can() { return [...(CAN[this.kind] ?? []), ...(this.arms.some(Boolean) ? [3] : [])]; }
   // Puts it somewhere at once. v: how fast it moves, spin: around which axis it turns (radians per second).
   place(pos, quat, v = V(), spin = null, hands = null) {
     this.points.forEach((p, i) => {
@@ -88,8 +96,8 @@ class Piece {
     a.set(0, 0, 0); for (const x of this.points) a.add(x.now); a.divideScalar(this.points.length);
     this.pose.headPos.copy(a).sub(b.copy(this.middle).applyQuaternion(this.pose.headQuat));
   }
-  // ropes: the arms it hangs by, see solve(): [{ palm, u } or null, ...].
-  step(ropes = null) {
+  // ropes: the arms it hangs by, arms: where those are held, see solve(): [{ palm, u } or null, ...].
+  step(ropes = null, arms = ropes) {
     const g = GRAVITY * STEP * STEP, fall = (p, heavy = 1) => { a.subVectors(p.now, p.old).multiplyScalar(0.996); if (a.length() > 12 * STEP) a.setLength(12 * STEP); p.old.copy(p.now); p.now.add(a); p.now.y -= g * heavy; };
     this.points.forEach((p, i) => fall(p, ropes ? [0.8, 0.8, 1.9, 0.3][i] : 1)); // hanging by an arm, the hips are the heavy end
     for (let k = 0; k < 6; k++) {
@@ -120,7 +128,7 @@ class Piece {
     this.frame();
     this.arms.forEach((arm, i) => {
       if (!arm) return;
-      if (ropes?.[i]) { arm.old.copy(arm.now); heldHand(shoulderOf(i, this.pose.headPos, this.pose.headQuat, null, b), ropes[i], arm.now); return; }
+      if (arms?.[i]) { arm.old.copy(arm.now); heldHand(shoulderOf(i, this.pose.headPos, this.pose.headQuat, null, b), arms[i], arm.now); return; }
       fall(arm);
       b.copy(SHOULDERS[i]).applyQuaternion(this.pose.headQuat).add(this.pose.headPos);
       a.subVectors(arm.now, b);
@@ -131,7 +139,12 @@ class Piece {
   // pull: how far it is being pulled apart, see solve(), or null.
   draw(pull = null) {
     this.pose.pull = pull;
-    this.pose.hands.forEach((hand, i) => { if (hand) limpHand(hand, this.arms[i].now, shoulderOf(i, this.pose.headPos, this.pose.headQuat, pull, b)); });
+    this.pose.hands.forEach((hand, i) => {
+      if (!hand || i !== this.limb) return;
+      a.set(i ? 1 : -1, 0, 0); // an arm by itself does not bend
+      hand.quat.copy(this.pose.headQuat).multiply(pointing(a, q)); hand.pos.copy(SHOULDERS[i]).addScaledVector(a.set(i ? 1 : -1, 0, 0), LIMB).applyQuaternion(this.pose.headQuat).add(this.pose.headPos);
+    });
+    this.pose.hands.forEach((hand, i) => { if (hand && this.arms[i]) limpHand(hand, this.arms[i].now, shoulderOf(i, this.pose.headPos, this.pose.headQuat, pull, b)); });
     this.monkey.setPose(this.pose);
     if (this.bones) { this.bones.position.copy(this.pose.headPos); this.bones.quaternion.copy(this.pose.headQuat); }
   }
@@ -155,8 +168,8 @@ class Piece {
     if (!now.pos) { // by an arm: it dangles
       this.nearby();
       this.rest += Math.min(dt, 0.1);
-      while (this.rest > STEP) { this.rest -= STEP; this.step(now.arms); }
-      this.draw();
+      while (this.rest > STEP) { this.rest -= STEP; this.step(now.ropes, now.arms); }
+      this.draw(now.pull && this.can.includes(3) ? now.pull : null);
       return true;
     }
     const pull = now.pull && this.can.includes(now.pull.mode) ? now.pull : null, pos = this.pose.headPos.clone(), quat = this.pose.headQuat.clone(), arms = this.arms.map((arm) => arm?.now.clone() ?? null), old = this.arms.map((arm) => arm?.old.clone() ?? null);
@@ -205,6 +218,17 @@ const only = ({ by, grips }, hand) => (grips[hand] ? { by, grips: [0, 1].map((h)
 export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
   const all = new Map(); // player id -> { pieces, color, wounds, age }
   function remove(id) { all.get(id)?.pieces.forEach((p) => p.remove()); all.delete(id); }
+  // An arm that came off. arm: 0 = left, 1 = right. start: where it is, hold: whose hand it is in, or null.
+  function addArm(id, arm, { color, wounds = [], start, hold = null, age = 0 }) {
+    const from = read(start), key = `${id}:${arm}`;
+    if (!from) return;
+    remove(key);
+    const piece = new Piece(ARMS[arm], makeBody(color), scene);
+    piece.monkey.damage?.set(wounds);
+    piece.place(from.pos, from.quat, from.v, V(Math.random() - 0.5, 0, Math.random() - 0.5));
+    piece.hold = hold; piece.draw();
+    all.set(key, { pieces: [piece], color, wounds, age, old: false });
+  }
   const good = (list, count, most) => Array.isArray(list) && list.length === count && list.every((v) => Number.isFinite(v) && Math.abs(v) < most);
   // From a message: { p: eyes, q: turn, v: speed }, or null when it makes no sense.
   function read(start) {
@@ -212,16 +236,18 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
     return { pos: V(...start.p), quat: new THREE.Quaternion(...start.q).normalize(), v: V(...(start.v ?? [0, 0, 0])) };
   }
   return {
-    all, remove, read,
+    all, remove, read, addArm,
     clear() { for (const id of [...all.keys()]) remove(id); },
     // starts: where every piece begins; one is enough for all. hands: where the hands were, or null.
     // hold: null, or { by, hands: [which hand has piece 0, piece 1], grips }: the pieces stay in the hands that tore them off.
     // kinds: which pieces there are, instead of mode and side.
-    add(id, { color, wounds = [], mode = 0, side = 1, kinds = piecesOf(mode, side), starts, hold = null, hands = null, age = 0 }) {
+    // lost: which arms were already gone, for every piece or a list with one for each.
+    add(id, { color, wounds = [], lost = [false, false], losts = null, mode = 0, side = 1, kinds = piecesOf(mode, side), starts, hold = null, hands = null, age = 0 }) {
       const first = read(starts[0]);
       remove(id); // only one for each player
+      for (const key of [`${id}:0`, `${id}:1`]) { const limb = all.get(key); if (limb?.old) remove(key); else if (limb) limb.old = true; } // and no arms from the life before
       if (!first) return;
-      const pieces = kinds.map((kind) => new Piece(kind, makeBody(color), scene));
+      const pieces = kinds.map((kind, i) => new Piece(kind, makeBody(color), scene, losts?.[i] ?? lost));
       pieces.forEach((piece, i) => {
         piece.monkey.damage?.set(wounds);
         const start = read(starts[i]) ?? first, apart = V();
@@ -236,12 +262,25 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
       all.set(id, { pieces, color, wounds, age });
     },
     // A piece is pulled apart. hands: [the one that holds the body, the one that pulls]. The first new piece takes the old one's place in the list.
+    // mode 3: only an arm comes off; side is which one then, 0 = left, 1 = right.
     rip(id, i, mode, side, hands) {
       const corpse = all.get(id), old = corpse?.pieces[i];
       if (!old?.can.includes(mode)) return;
+      if (mode === 3) {
+        const [keeps, pulls] = hands, grips = old.hold?.grips, reach = handsOf(old.hold?.by), { headPos: eyes, headQuat: turn } = old.pose;
+        if (!old.arms[side] || !grips?.[pulls] || !reach?.[pulls]) return;
+        const { start, grip } = looseArm(side, grips[pulls], reach[pulls], shoulderOf(side, eyes, turn, null), turn);
+        old.lost[side] = true; old.arms[side] = old.pose.hands[side] = null; old.scar();
+        const by = old.hold.by, rest = grips[keeps];
+        old.hold = rest ? { by, grips: [0, 1].map((h) => (h !== keeps ? null : rest.b === ARM_L + side && reach[h] ? shoulderGrip(side, reach[h], turn) : { ...rest, z: null })), order: [keeps], time: 0.4 } : null;
+        if (!old.hold) old.awake = true;
+        old.draw();
+        addArm(id.split(":")[0], side, { color: corpse.color, wounds: corpse.wounds, start, hold: { by, grips: [0, 1].map((h) => (h === pulls ? grip : null)), order: [pulls], time: 0.4 } });
+        return;
+      }
       const kinds = piecesOf(mode, side).filter((kind) => kind !== "head" || old.kind === "whole"), { headPos, headQuat, pull } = old.pose, arms = old.arms.map((arm) => arm?.now.clone() ?? null);
       const pieces = kinds.map((kind, n) => {
-        const piece = new Piece(kind, makeBody(corpse.color), scene), far = n === 0 ? 0 : n === 1 ? 1 : 0.5; // the head was halfway when the body was torn
+        const piece = new Piece(kind, makeBody(corpse.color), scene, old.lost), far = n === 0 ? 0 : n === 1 ? 1 : 0.5; // the head was halfway when the body was torn
         piece.monkey.damage?.set(corpse.wounds);
         const away = pull ? pull.v.clone().multiplyScalar(far).applyQuaternion(headQuat) : V();
         piece.place(away.clone().add(headPos), headQuat.clone(), away.multiplyScalar(2), V(Math.random() - 0.5, 0, Math.random() - 0.5), arms);
@@ -257,7 +296,8 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
       let best = null;
       for (const [id, { pieces }] of all) pieces.forEach((piece, i) => {
         if (piece.hold && piece.hold.by !== by) return;
-        const body = { pose: piece.pose, keep: KEEP[piece.kind], joints: (k) => jointsOf(piece, k) }, spot = palm ? spotNear(body, palm) : spotAhead(body, eye, aim);
+        const body = { pose: piece.pose, limb: piece.limb >= 0, keep: KEEP[piece.kind], joints: (k) => jointsOf(piece, k) }, spot = palm ? spotNear(body, palm) : spotAhead(body, eye, aim);
+        if (spot && piece.limb >= 0) { spot.b = CHEST; spot.p = SHOULDERS[piece.limb].toArray(); spot.p[0] += (piece.limb ? 1 : -1) * LIMB * spot.u; spot.u = 1; } // it is held like a stick
         if (!spot || spot.far >= (best?.spot.far ?? Infinity) || (clear && !clear(eye, V(...spot.p).applyQuaternion(piece.pose.headQuat).add(piece.pose.headPos)))) return;
         if (spot.b === CHEST && (piece.kind === "left" || piece.kind === "right")) { const s = piece.kind === "left" ? -1 : 1; spot.p[0] = s * Math.max(0.03, s * spot.p[0]); } // there is nothing on the other side
         best = { id, i, piece, spot };
@@ -293,8 +333,10 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
     },
     // For somebody who comes in later.
     pack(id) {
-      const corpse = all.get(id), round = (l) => l.map((x) => Math.round(x * 1000) / 1000);
-      return corpse && { k: corpse.pieces.map((p) => p.kind), a: Math.round(corpse.age), r: corpse.pieces.map(({ pose }) => ({ p: round(pose.headPos.toArray()), q: round(pose.headQuat.toArray()) })) };
+      const corpse = all.get(id), round = (l) => l.map((x) => Math.round(x * 1000) / 1000), at = ({ pose }) => ({ p: round(pose.headPos.toArray()), q: round(pose.headQuat.toArray()) });
+      const x = [0, 1].filter((i) => all.has(`${id}:${i}`)).map((i) => { const limb = all.get(`${id}:${i}`); return { i, a: Math.round(limb.age), ...at(limb.pieces[0]) }; }); // loose arms
+      if (!corpse && !x.length) return null;
+      return { ...(corpse && { k: corpse.pieces.map((p) => p.kind), a: Math.round(corpse.age), r: corpse.pieces.map(at), o: corpse.pieces.map((p) => p.lost.map(Number)) }), ...(x.length && { x }) };
     },
     // eyes, front: where the player looks from, so nothing behind their back is drawn. here: is the player on this map?
     update(dt, eyes, front, here) {
