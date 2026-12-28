@@ -19,7 +19,8 @@ import { BIG, FUR, RICTUS_SIZE, createRictus, loadRictus } from "./rictus.js";
 import { createButtons } from "./buttons.js";
 import { createPvp } from "./pvp.js";
 import { follow, heldHand, limpHand, shoulderOf, solve, unpackGrip } from "./hold.js";
-import { createCorpses } from "./corpse.js";
+import { KINDS, createCorpses } from "./corpse.js";
+import { createCorpseHands } from "./corpse_hands.js";
 import { createObjects } from "./objects.js";
 import { createExplosions } from "./explosion.js";
 import { labelTexture } from "./signs.js";
@@ -84,7 +85,7 @@ async function createGame(container, options) {
     onLeave() { net.leave(); },
     voice: () => voice.status()
   });
-  const desktop = createDesktop({ canvas: renderer.domElement, computer, gates, buttons, offer: (aim) => (objects.full ? null : pvp.offer(aim)) ?? (pvp.full ? null : objects.offer(aim)), canStrike: (aim) => pvp.canStrike(aim), onMenu: () => leavePC() }); // playing without a headset
+  const desktop = createDesktop({ canvas: renderer.domElement, computer, gates, buttons, offer: (aim) => (objects.full ? objects : corpseHands.full ? corpseHands : pvp.full ? pvp : null)?.offer(aim) ?? (objects.full || corpseHands.full || pvp.full ? null : pvp.offer(aim) ?? corpseHands.offer(aim) ?? objects.offer(aim)), canStrike: (aim) => pvp.canStrike(aim), onMenu: () => leavePC() }); // playing without a headset
   // ---- Online rooms (net.js): the other players' monkeys ----
   const remotes = new Map(); // id -> { monkey, smoother, pose, form, seen() }
   const remotePose = () => ({ headPos: new THREE3.Vector3, headQuat: new THREE3.Quaternion, hands: [null, null], spare: [emptyHand(), emptyHand()] });
@@ -156,9 +157,9 @@ async function createGame(container, options) {
         return;
       }
       if (name === "obj") { if (data && remotes.has(from)) objects.receive(data, from); return; }
-      if (name === "drop") { if (Number.isInteger(data?.i) && corpses.all.get(data.t)?.pieces[data.i]?.hold?.by === from) corpses.dropped(data.t, data.i, data); return; }
+      if (["cgrab", "cfree", "drop", "crip"].includes(name)) { if (Number.isInteger(data?.i) && remotes.has(from)) corpseHands.receive(name, data, from); return; }
       if (name === "corpse") { // somebody died before we came in
-        if (!corpses.all.has(from) && Array.isArray(data?.r) && data.r.length <= 3) corpses.add(from, { color: /^#[0-9a-f]{6}$/i.test(data.h) ? data.h : "#555555", wounds: unpackWounds(data.w) ?? [], mode: [1, 2].includes(data.m) ? data.m : 0, side: data.s < 0 ? -1 : 1, starts: data.r, age: Number.isFinite(data.a) ? Math.max(0, data.a) : 0 });
+        if (!corpses.all.has(from) && Array.isArray(data?.r) && data.r.length && data.r.length <= 3) corpses.add(from, { color: /^#[0-9a-f]{6}$/i.test(data.h) ? data.h : "#555555", wounds: unpackWounds(data.w) ?? [], kinds: Array.isArray(data.k) && data.k.length === data.r.length && data.k.every((k) => KINDS.includes(k)) ? data.k : data.r.map(() => "whole"), starts: data.r, age: Number.isFinite(data.a) ? Math.max(0, data.a) : 0 });
         return;
       }
       if (name === "rictus") { if (from === leader()) rictus.brain.copy(data); return; }
@@ -308,7 +309,15 @@ async function createGame(container, options) {
     if (mode === 2) rictus.blood.splash({ x: at.x + 0.2, y: at.y, z: at.z }, ground, 0.6);
   }
   // ---- Corpses (corpse.js) ----
-  const corpses = createCorpses({ scene, makeBody: (color) => makeBody("gronk", color), handsOf });
+  const corpses = createCorpses({ scene, makeBody: (color) => makeBody("gronk", color), handsOf, jointsOf });
+  const corpseHands = createCorpseHands({
+    corpses, onGrab: (hand) => buzz(hand, 0.75, 90), onPull: shake,
+    me: { id: net.id, get pose() { return pose; }, clear, able: () => form === "rictus" && place === "sandbox" && !dying && !introActive && !trip, busy: (hand) => Boolean(pvp.holding?.grips[hand]) || objects.holding(hand), send: (name, data) => net.sendEvent(name, data) },
+    onRip({ pose: last }, mode, kind, mine) {
+      if (place === "sandbox") tear(last.headPos, last.headQuat, mode, kind);
+      if (mine) for (const hand of [0, 1]) buzz(hand, 1, 350);
+    }
+  });
   // A player died in SANDBOX: the body stays. start: see corpse() in pvp.js.
   function leave(id, { monkey, color, pose: last }, start, torn = {}, pull = null) {
     if (!start) return;
@@ -317,7 +326,7 @@ async function createGame(container, options) {
     corpses.add(id, { color, wounds: monkey.damage?.list ?? [], starts, hands: last.hands.map((h) => h && h.pos.clone()), ...torn });
   }
   const leaveMine = (c, torn, pull) => leave(net.id, { monkey: bodies.gronk, color: colorNow, pose }, c, torn, pull);
-  const clear = (a, b) => !rictus.nav.hit(a, b, MAP_BOXES);
+  function clear(a, b) { return !rictus.nav.hit(a, b, MAP_BOXES); } // nothing in between?
   // ---- Barrels (objects.js) and what happens when a red one goes off ----
   const explosions = createExplosions(scene);
   const objects = createObjects({
@@ -325,7 +334,7 @@ async function createGame(container, options) {
     me: {
       id: net.id, get pose() { return pose; }, clear, here: () => place === "sandbox",
       able: () => place === "sandbox" && !dying && !introActive && !trip && !pvp.held && !pvp.tip && !pvp.flying,
-      busy: (hand) => Boolean(pvp.holding?.grips[hand]) || (pvp.full && !pvp.holding), body: () => ({ pose, size: state.size, vel: state.vel }), send: (data) => net.sendEvent("obj", data)
+      busy: (hand) => Boolean(pvp.holding?.grips[hand]) || corpseHands.holding(hand), body: () => ({ pose, size: state.size, vel: state.vel }), send: (data) => net.sendEvent("obj", data)
     },
     players: () => (function* () { for (const r of remotes.values()) if (r.seen() && placeOf(r.pose.headPos.x) === "sandbox") yield { pose: r.pose, size: r.form === "rictus" ? BIG : 1 }; })(),
     onGrab(hand) { buzz(hand, 0.5, 50); },
@@ -341,7 +350,7 @@ async function createGame(container, options) {
     }
   });
   const pvp = createPvp({
-    me: { get state() { return state; }, get pose() { return pose; }, id: net.id, form: () => form, alive: () => !dying && !introActive && !trip && place === "sandbox", send: (name, data) => net.sendEvent(name, data), clear, surface: (point, dir) => surface(bodies.gronk, point, dir), busy: (hand) => objects.holding(hand) },
+    me: { get state() { return state; }, get pose() { return pose; }, id: net.id, form: () => form, alive: () => !dying && !introActive && !trip && place === "sandbox", send: (name, data) => net.sendEvent(name, data), clear, surface: (point, dir) => surface(bodies.gronk, point, dir), busy: (hand) => objects.holding(hand) || corpseHands.holding(hand) },
     others: remotes, vector: () => new THREE3.Vector3,
     onDeath({ kind, p, n, c, torn }) {
       dying = { time: 0, splat: true };
@@ -350,13 +359,7 @@ async function createGame(container, options) {
       if (torn) tear(pose.headPos, pose.headQuat, torn.mode, kind); else splat(p, n, kind);
     },
     onGrab(hand) { buzz(hand, 0.75, 90); },
-    // The nearer the rip, the harder and faster both controllers shake.
-    onPull(k, hands, dt) {
-      if ((shaking -= dt) > 0) return;
-      shaking = 0.11 - 0.06 * k;
-      for (const hand of hands) buzz(hand, 0.12 + 0.88 * k * k, 30 + 40 * k);
-    },
-    onDrop(id, i, v) { const start = corpses.release(id, i, v); if (start) net.sendEvent("drop", { t: id, i, ...start }); },
+    onPull: shake,
     onPunch({ id, hand, at, strong }) { // I hit somebody: heard at once, before their game has answered
       thump(at);
       buzz(hand, 1, strong ? 160 : 90);
@@ -378,6 +381,12 @@ async function createGame(container, options) {
     onStand() { resetHands(state); state.history = []; state.wasTouching = false; }
   });
   let shaking = 0; // seconds until the controllers shake again
+  // The nearer the rip, the harder and faster both controllers shake. k: 0 to 1.
+  function shake(k, hands, dt) {
+    if ((shaking -= dt) > 0) return;
+    shaking = 0.11 - 0.06 * k;
+    for (const hand of hands) buzz(hand, 0.12 + 0.88 * k * k, 30 + 40 * k);
+  }
   // The sound of a fist, every time a little different in pitch. The file is very loud by itself.
   function thump(at) { void rictus.sounds.play("punch.wav", at, { loud: 0.5, pitch: 0.94 + Math.random() * 0.12 }); }
   // Held or thrown: the body hangs from the hand that holds it and the arms are limp, whatever the player does. hang: see pvp.js.
@@ -702,14 +711,19 @@ async function createGame(container, options) {
       if (introActive) return;
       if (free) yaw = desktop.move(state, boxes, dt, yaw);
       desktop.head(state, yaw, dt, pose.headPos, pose.headQuat);
-      desktop.hands(state, yaw, dt, pose.headPos, boxes, handPoses, pvp.full || objects.full);
+      desktop.hands(state, yaw, dt, pose.headPos, boxes, handPoses, pvp.full || objects.full || corpseHands.full);
       if (pvp.tip || pvp.hang) for (const hand of state.hands) hand.touching = false;
     });
     // A click takes hold of the gronk you look at, the next one throws it.
     const aim = desktop.aim(yaw).clone();
-    const fist = !introActive && !dying && desktop.takePunch(form === "rictus" && place === "sandbox" && !pvp.pulling, pvp.full || objects.full);
+    const fist = !introActive && !dying && desktop.takePunch(form === "rictus" && place === "sandbox" && !pvp.pulling && !corpseHands.pulling, pvp.full || objects.full || corpseHands.full);
     if (fist) pvp.strike(aim, state.vel.x * aim.x + state.vel.y * aim.y + state.vel.z * aim.z, fist.hand);
-    if (desktop.takeClick()) { const can = objects.full ? null : pvp.offer(aim); if (can) pulls[1] = can === "grab"; else if (!pvp.full) objects.click(aim); }
+    if (desktop.takeClick()) {
+      const can = objects.full || corpseHands.full ? null : pvp.offer(aim);
+      if (can) pulls[1] = can === "grab";
+      else if (corpseHands.full || (!objects.full && corpseHands.offer(aim))) corpseHands.click(aim);
+      else if (!pvp.full) objects.click(aim);
+    }
     if (introActive || dying) {
       desktop.head(state, yaw, 0, pose.headPos, pose.headQuat);
       if (dying) handPoses.forEach((hand, i) => { // arms up, shaking
@@ -721,8 +735,10 @@ async function createGame(container, options) {
     pose.hands[0] = introActive ? null : handPoses[0]; pose.hands[1] = introActive ? null : handPoses[1];
     if (!introActive) {
       if (pvp.holding) { pvp.pcPull(desktop.pulling); if (!dying) pvp.pcHands(dt, handPoses); }
+      else if (corpseHands.full) { corpseHands.pcPull(desktop.pulling); corpseHands.pcHands(dt, handPoses); }
       pvp.update(dt, pulls, aim);
       if (!pvp.full) pulls[1] = false;
+      corpseHands.update(dt, null);
       objects.update(dt, null, place === "sandbox");
     }
     const tip = introActive || dying ? null : pvp.tip;
@@ -885,7 +901,7 @@ async function createGame(container, options) {
     player.setMouth(mouth);
     player.setHeadVisible(!active);
     player.setPose(pose);
-    if (inVR && !introActive) { pvp.update(dt, pulls); objects.update(Math.min(dt, 0.1), pulls, place === "sandbox"); }
+    if (inVR && !introActive) { pvp.update(dt, pulls); corpseHands.update(Math.min(dt, 0.1), pulls); objects.update(Math.min(dt, 0.1), pulls, place === "sandbox"); }
     if (active && !introActive) sendPose(dt);
     updateRemotes(Math.min(dt, 0.1));
     updateVoices();
@@ -975,7 +991,7 @@ async function createGame(container, options) {
   renderer.xr.addEventListener("sessionstart", onStart);
   renderer.xr.addEventListener("sessionend", onEnd);
   if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-    window.__gronk = { pvp, corpses, objects, explosions, buttons, travel, setForm, bodies, get place() { return place; }, get form() { return form; }, get player() { return player; }, moveCarried, updateBanner, pulls, desktop, enterPC, leavePC, stepPC, toStart, setYaw(value) { yaw = value; }, rictus, updateRictus, updateBlack, updateRemotes, leader, get dying() { return dying; }, setAudio: useContext, soundContext, net, voice, remotes, pose, sendPose, state, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
+    window.__gronk = { pvp, corpses, corpseHands, objects, explosions, buttons, travel, setForm, bodies, get place() { return place; }, get form() { return form; }, get player() { return player; }, moveCarried, updateBanner, pulls, desktop, enterPC, leavePC, stepPC, toStart, setYaw(value) { yaw = value; }, rictus, updateRictus, updateBlack, updateRemotes, leader, get dying() { return dying; }, setAudio: useContext, soundContext, net, voice, remotes, pose, sendPose, state, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
       stepVR, renderer, scene, rig, camera,

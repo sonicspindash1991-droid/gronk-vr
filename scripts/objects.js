@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
 import { depenetrate } from "./locomotion.js";
-import { BODY, hangFrom, packGrip, palmOf, pointing, unpackGrip } from "./hold.js";
+import { BODY, aimTurn, hangFrom, packGrip, palmOf, unpackGrip } from "./hold.js";
 
 export const OBJECTS = {
   MOST: 4,           // how many one player can have at a time; one more, and their oldest one disappears
@@ -146,7 +146,7 @@ export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom,
     return best;
   }
   function take(hand, { x, spot }, aim = null) {
-    const turn = aim ? pointing(aim.clone()) : me.pose.hands[hand].quat; // on a PC the hand is about to turn that way
+    const turn = aim ? aimTurn(aim) : me.pose.hands[hand].quat; // on a PC the hand is about to turn that way
     const grip = { b: 1, u: 1, p: spot.toArray(), q: q.copy(turn).invert().multiply(x.quat).toArray(), z: null };
     x.hold = { by: me.id, hand, grip, time: 0 }; x.driver = me.id; x.armed = false;
     mine[hand] = x;

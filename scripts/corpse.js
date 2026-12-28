@@ -1,12 +1,14 @@
 // What stays behind of a gronk that died in SANDBOX: a limp body that falls over and lies there, whole or in pieces.
+// Rictus can pick the pieces up and pull them apart again: corpse_hands.js.
 // It stays until that player dies again, or for LASTS seconds. Every player's game lets it fall by itself.
 import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
 import { depenetrate } from "./locomotion.js";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
-import { SHOULDERS, hangFrom, limpHand } from "./hold.js";
+import { HEAD, SHOULDERS, TORSO as CHEST, follow, heldHand, limpHand, shoulderOf, solve, spotAhead, spotNear } from "./hold.js";
 
 export const LASTS = 120;       // seconds
+export const KINDS = ["whole", "body", "head", "left", "right"];
 const GRAVITY = 9.8, STEP = 1 / 80, ARM = 0.4, NEAR = 2.5;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const a = V(), b = V(), c = V(), n = V(), q = new THREE.Quaternion(), m1 = new THREE.Matrix4(), m2 = new THREE.Matrix4();
@@ -18,6 +20,11 @@ const SKULL = [[0, 0.09, 0.117, 0.09], [-0.075, -0.03, 0.06, 0.09], [0.075, -0.0
 const SHAPES = { whole: [...TORSO, [0, 0.02, 0.115, 0.16]], body: TORSO, head: SKULL, left: HALF(-1), right: HALF(1) };
 // Which pieces there are: mode 0 = whole, 1 = the head came off, 2 = torn in half. side: the side that was pulled away.
 const piecesOf = (mode, side) => (mode === 1 ? ["body", "head"] : mode === 2 ? [side > 0 ? "left" : "right", side > 0 ? "right" : "left", "head"] : ["whole"]);
+
+// What can still be pulled off: 1 = the head, 2 = one half from the other.
+const CAN = { whole: [1, 2], body: [2], head: [], left: [], right: [] };
+// Which balls of a living gronk (BODY in hold.js) this piece still has, for grabbing it.
+const KEEP = { whole: () => true, body: ([, , , , part]) => part === CHEST, head: ([, , , , part]) => part === HEAD, left: ([x, , , , part]) => part === CHEST && x <= 0, right: ([x, , , , part]) => part === CHEST && x >= 0 };
 
 // Bits of bone that stick out where it was torn.
 function bones(kind) {
@@ -54,6 +61,7 @@ class Piece {
     monkey.show({ head: kind === "whole" || kind === "head", torso: kind !== "head" });
     monkey.damage?.tear(kind);
   }
+  get can() { return CAN[this.kind]; }
   // Puts it somewhere at once. v: how fast it moves, spin: around which axis it turns (radians per second).
   place(pos, quat, v = V(), spin = null, hands = null) {
     this.points.forEach((p, i) => {
@@ -80,13 +88,25 @@ class Piece {
     a.set(0, 0, 0); for (const x of this.points) a.add(x.now); a.divideScalar(this.points.length);
     this.pose.headPos.copy(a).sub(b.copy(this.middle).applyQuaternion(this.pose.headQuat));
   }
-  step() {
-    const g = GRAVITY * STEP * STEP, fall = (p) => { a.subVectors(p.now, p.old).multiplyScalar(0.996); if (a.length() > 12 * STEP) a.setLength(12 * STEP); p.old.copy(p.now); p.now.add(a); p.now.y -= g; };
-    for (const p of this.points) fall(p);
-    for (let k = 0; k < 6; k++) for (const [i, j, far] of this.pairs) {
-      const p = this.points[i].now, r = this.points[j].now;
-      a.subVectors(r, p); const now = a.length() || 1; a.multiplyScalar((now - far) / now / 2);
-      p.add(a); r.sub(a);
+  // ropes: the arms it hangs by, see solve(): [{ palm, u } or null, ...].
+  step(ropes = null) {
+    const g = GRAVITY * STEP * STEP, fall = (p, heavy = 1) => { a.subVectors(p.now, p.old).multiplyScalar(0.996); if (a.length() > 12 * STEP) a.setLength(12 * STEP); p.old.copy(p.now); p.now.add(a); p.now.y -= g * heavy; };
+    this.points.forEach((p, i) => fall(p, ropes ? [0.8, 0.8, 1.9, 0.3][i] : 1)); // hanging by an arm, the hips are the heavy end
+    for (let k = 0; k < 6; k++) {
+      ropes?.forEach((rope, i) => { // the shoulder cannot get further from the hand than the arm is long
+        if (!rope || !this.arms[i]) return;
+        const near = this.kind === "left" || this.kind === "right" ? [0, 1] : [i];
+        a.set(0, 0, 0); c.copy(SHOULDERS[i]);
+        for (const x of near) { a.addScaledVector(this.points[x].now, 1 / near.length); c.addScaledVector(b.fromArray(this.shape[x]), -1 / near.length); }
+        a.add(c.applyQuaternion(this.pose.headQuat)).sub(rope.palm);
+        const long = rope.u * ARM, now = a.length();
+        if (now > long) { a.multiplyScalar((now - long) / now); for (const x of near) this.points[x].now.sub(a); }
+      });
+      for (const [i, j, far] of this.pairs) {
+        const p = this.points[i].now, r = this.points[j].now;
+        a.subVectors(r, p); const now = a.length() || 1; a.multiplyScalar((now - far) / now / 2);
+        p.add(a); r.sub(a);
+      }
     }
     const bump = (p, radius) => {
       const out = depenetrate(p.now, radius, this.boxes);
@@ -100,6 +120,7 @@ class Piece {
     this.frame();
     this.arms.forEach((arm, i) => {
       if (!arm) return;
+      if (ropes?.[i]) { arm.old.copy(arm.now); heldHand(shoulderOf(i, this.pose.headPos, this.pose.headQuat, null, b), ropes[i], arm.now); return; }
       fall(arm);
       b.copy(SHOULDERS[i]).applyQuaternion(this.pose.headQuat).add(this.pose.headPos);
       a.subVectors(arm.now, b);
@@ -107,37 +128,59 @@ class Piece {
       bump(arm, 0.05);
     });
   }
-  draw() {
-    this.pose.hands.forEach((hand, i) => { if (hand) limpHand(hand, this.arms[i].now, b.copy(SHOULDERS[i]).applyQuaternion(this.pose.headQuat).add(this.pose.headPos)); });
+  // pull: how far it is being pulled apart, see solve(), or null.
+  draw(pull = null) {
+    this.pose.pull = pull;
+    this.pose.hands.forEach((hand, i) => { if (hand) limpHand(hand, this.arms[i].now, shoulderOf(i, this.pose.headPos, this.pose.headQuat, pull, b)); });
     this.monkey.setPose(this.pose);
     if (this.bones) { this.bones.position.copy(this.pose.headPos); this.bones.quaternion.copy(this.pose.headQuat); }
   }
-  update(dt, handsOf) {
-    if (this.hold) { // still in the hand that tore it off
-      const hand = handsOf(this.hold.by)?.[this.hold.hand];
-      if (!hand || (this.hold.time += dt) > 22) { this.hold = null; this.awake = true; this.still = this.rest = 0; }
-      else {
-        const { pos, quat } = hangFrom(this.hold.grip, hand), k = 1 - Math.exp(-dt * 18), arms = this.arms.map((arm) => arm?.now.clone() ?? null), old = this.arms.map((arm) => arm?.old.clone() ?? null);
-        pos.lerpVectors(this.pose.headPos, pos, k); quat.slerpQuaternions(this.pose.headQuat, quat, k);
-        this.place(pos, quat, undefined, null, arms);
-        this.arms.forEach((arm, i) => { if (arm) arm.old.copy(old[i]); });
-        for (let t = 0; t < dt; t += STEP) this.arms.forEach((arm, i) => { // only the arms swing
-          if (!arm) return;
-          a.subVectors(arm.now, arm.old).multiplyScalar(0.97); if (a.length() > 9 * STEP) a.setLength(9 * STEP);
-          arm.old.copy(arm.now); arm.now.add(a); arm.now.y -= GRAVITY * STEP * STEP;
-          b.copy(SHOULDERS[i]).applyQuaternion(quat).add(pos); a.subVectors(arm.now, b);
-          if (a.length() > ARM) arm.now.copy(b).add(a.setLength(ARM));
-        });
-        this.draw();
-        return;
-      }
-    }
-    if (!this.awake) return;
+  // The boxes it can bump into.
+  nearby() {
     const at = this.pose.headPos;
-    if (!this.boxesAt || this.boxesAt.distanceTo(at) > 0.8) {
-      this.boxesAt = at.clone();
-      this.boxes = MAP_BOXES.filter((x) => at.x > x.min.x - NEAR && at.x < x.max.x + NEAR && at.y > x.min.y - NEAR && at.y < x.max.y + NEAR && at.z > x.min.z - NEAR && at.z < x.max.z + NEAR);
+    if (this.boxesAt && this.boxesAt.distanceTo(at) < 0.8) return;
+    this.boxesAt = at.clone();
+    this.boxes = MAP_BOXES.filter((x) => at.x > x.min.x - NEAR && at.x < x.max.x + NEAR && at.y > x.min.y - NEAR && at.y < x.max.y + NEAR && at.z > x.min.z - NEAR && at.z < x.max.z + NEAR);
+  }
+  // In the hands of Rictus. hold: { by, grips: [left, right], order, time }, the same as for a living gronk. Returns false when it was dropped.
+  carried(dt, handsOf) {
+    const { hold } = this, hands = handsOf(hold.by), now = hands ? solve(hold, hands) : null;
+    hold.time += dt;
+    if (!now || (!now.pos && now.rope < 0)) { // nobody there any more?
+      if ((hold.lost = (hold.lost ?? 0) + dt) < 2) return true;
+      this.hold = null; this.awake = true; this.still = this.rest = 0;
+      return false;
     }
+    hold.lost = 0;
+    if (!now.pos) { // by an arm: it dangles
+      this.nearby();
+      this.rest += Math.min(dt, 0.1);
+      while (this.rest > STEP) { this.rest -= STEP; this.step(now.arms); }
+      this.draw();
+      return true;
+    }
+    const pull = now.pull && this.can.includes(now.pull.mode) ? now.pull : null, pos = this.pose.headPos.clone(), quat = this.pose.headQuat.clone(), arms = this.arms.map((arm) => arm?.now.clone() ?? null), old = this.arms.map((arm) => arm?.old.clone() ?? null);
+    follow(now, pos, quat, dt, hold.time, 18);
+    this.place(pos, quat, undefined, null, arms);
+    this.arms.forEach((arm, i) => {
+      if (!arm) return;
+      arm.old.copy(old[i]);
+      const shoulder = shoulderOf(i, pos, quat, pull);
+      if (now.arms[i]) { heldHand(shoulder, now.arms[i], arm.now); arm.old.copy(arm.now); return; }
+      for (let t = 0; t < dt; t += STEP) { // only the arms swing
+        a.subVectors(arm.now, arm.old).multiplyScalar(0.97); if (a.length() > 9 * STEP) a.setLength(9 * STEP);
+        arm.old.copy(arm.now); arm.now.add(a); arm.now.y -= GRAVITY * STEP * STEP;
+        a.subVectors(arm.now, shoulder);
+        if (a.length() > ARM) arm.now.copy(shoulder).add(a.setLength(ARM));
+      }
+    });
+    this.draw(pull);
+    return true;
+  }
+  update(dt, handsOf) {
+    if (this.hold && this.carried(dt, handsOf)) return;
+    if (!this.awake) return;
+    this.nearby();
     this.rest += Math.min(dt, 0.1);
     while (this.rest > STEP) {
       this.rest -= STEP;
@@ -155,9 +198,12 @@ class Piece {
   }
 }
 
-// makeBody(color): a new gronk that can show wounds. handsOf(id): the hands of a player, to hang the pieces from.
-export function createCorpses({ scene, makeBody, handsOf }) {
-  const all = new Map(); // player id -> { pieces, color, mode, side, wounds, age }
+// One hand of a hold with two, for a piece that has just come off.
+const only = ({ by, grips }, hand) => (grips[hand] ? { by, grips: [0, 1].map((h) => (h === hand ? { ...grips[h], z: null } : null)), order: [hand], time: 0.4 } : null);
+
+// makeBody(color): a new gronk that can show wounds. handsOf(id): the hands of a player, to hang the pieces from. jointsOf({ monkey, pose }, i): shoulder, elbow and wrist.
+export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
+  const all = new Map(); // player id -> { pieces, color, wounds, age }
   function remove(id) { all.get(id)?.pieces.forEach((p) => p.remove()); all.delete(id); }
   const good = (list, count, most) => Array.isArray(list) && list.length === count && list.every((v) => Number.isFinite(v) && Math.abs(v) < most);
   // From a message: { p: eyes, q: turn, v: speed }, or null when it makes no sense.
@@ -170,11 +216,12 @@ export function createCorpses({ scene, makeBody, handsOf }) {
     clear() { for (const id of [...all.keys()]) remove(id); },
     // starts: where every piece begins; one is enough for all. hands: where the hands were, or null.
     // hold: null, or { by, hands: [which hand has piece 0, piece 1], grips }: the pieces stay in the hands that tore them off.
-    add(id, { color, wounds = [], mode = 0, side = 1, starts, hold = null, hands = null, age = 0 }) {
+    // kinds: which pieces there are, instead of mode and side.
+    add(id, { color, wounds = [], mode = 0, side = 1, kinds = piecesOf(mode, side), starts, hold = null, hands = null, age = 0 }) {
       const first = read(starts[0]);
       remove(id); // only one for each player
       if (!first) return;
-      const kinds = piecesOf(mode, side), pieces = kinds.map((kind) => new Piece(kind, makeBody(color), scene));
+      const pieces = kinds.map((kind) => new Piece(kind, makeBody(color), scene));
       pieces.forEach((piece, i) => {
         piece.monkey.damage?.set(wounds);
         const start = read(starts[i]) ?? first, apart = V();
@@ -183,10 +230,39 @@ export function createCorpses({ scene, makeBody, handsOf }) {
         }
         const v = start.v.clone().add(a.copy(apart).multiplyScalar(4).applyQuaternion(start.quat)), speed = start.v.length();
         piece.place(apart.applyQuaternion(start.quat).add(start.pos), start.quat, v, speed > 0.5 ? V(start.v.z, 0, -start.v.x).multiplyScalar(1.2 + Math.random()) : V(Math.random() - 0.5, 0, Math.random() - 0.5), hands);
-        if (hold && i < 2 && hold.grips[hold.hands[i]]) piece.hold = { by: hold.by, hand: hold.hands[i], grip: hold.grips[hold.hands[i]], time: 0 };
+        if (hold && i < 2) piece.hold = only(hold, hold.hands[i]);
         piece.draw();
       });
-      all.set(id, { pieces, color, mode, side, wounds, age });
+      all.set(id, { pieces, color, wounds, age });
+    },
+    // A piece is pulled apart. hands: [the one that holds the body, the one that pulls]. The first new piece takes the old one's place in the list.
+    rip(id, i, mode, side, hands) {
+      const corpse = all.get(id), old = corpse?.pieces[i];
+      if (!old?.can.includes(mode)) return;
+      const kinds = piecesOf(mode, side).filter((kind) => kind !== "head" || old.kind === "whole"), { headPos, headQuat, pull } = old.pose, arms = old.arms.map((arm) => arm?.now.clone() ?? null);
+      const pieces = kinds.map((kind, n) => {
+        const piece = new Piece(kind, makeBody(corpse.color), scene), far = n === 0 ? 0 : n === 1 ? 1 : 0.5; // the head was halfway when the body was torn
+        piece.monkey.damage?.set(corpse.wounds);
+        const away = pull ? pull.v.clone().multiplyScalar(far).applyQuaternion(headQuat) : V();
+        piece.place(away.clone().add(headPos), headQuat.clone(), away.multiplyScalar(2), V(Math.random() - 0.5, 0, Math.random() - 0.5), arms);
+        if (n < 2 && old.hold) piece.hold = only(old.hold, hands[n]);
+        piece.draw();
+        return piece;
+      });
+      corpse.pieces[i] = pieces[0]; corpse.pieces.push(...pieces.slice(1));
+      old.remove();
+    },
+    // The piece nearest to a palm, or the one a PC player looks at: { id, i, piece, spot }, or null. by: who wants it; the other hand of the same player may take hold too.
+    pick({ palm = null, eye, aim, by, clear }) {
+      let best = null;
+      for (const [id, { pieces }] of all) pieces.forEach((piece, i) => {
+        if (piece.hold && piece.hold.by !== by) return;
+        const body = { pose: piece.pose, keep: KEEP[piece.kind], joints: (k) => jointsOf(piece, k) }, spot = palm ? spotNear(body, palm) : spotAhead(body, eye, aim);
+        if (!spot || spot.far >= (best?.spot.far ?? Infinity) || (clear && !clear(eye, V(...spot.p).applyQuaternion(piece.pose.headQuat).add(piece.pose.headPos)))) return;
+        if (spot.b === CHEST && (piece.kind === "left" || piece.kind === "right")) { const s = piece.kind === "left" ? -1 : 1; spot.p[0] = s * Math.max(0.03, s * spot.p[0]); } // there is nothing on the other side
+        best = { id, i, piece, spot };
+      });
+      return best;
     },
     // A hand lets a piece go. Returns where it is, to tell the others.
     release(id, i, v) {
@@ -218,12 +294,12 @@ export function createCorpses({ scene, makeBody, handsOf }) {
     // For somebody who comes in later.
     pack(id) {
       const corpse = all.get(id), round = (l) => l.map((x) => Math.round(x * 1000) / 1000);
-      return corpse && { m: corpse.mode, s: corpse.side, a: Math.round(corpse.age), r: corpse.pieces.map(({ pose }) => ({ p: round(pose.headPos.toArray()), q: round(pose.headQuat.toArray()) })) };
+      return corpse && { k: corpse.pieces.map((p) => p.kind), a: Math.round(corpse.age), r: corpse.pieces.map(({ pose }) => ({ p: round(pose.headPos.toArray()), q: round(pose.headQuat.toArray()) })) };
     },
     // eyes, front: where the player looks from, so nothing behind their back is drawn. here: is the player on this map?
     update(dt, eyes, front, here) {
       for (const [id, corpse] of [...all]) {
-        if ((corpse.age += dt) > LASTS) { remove(id); continue; }
+        if ((corpse.age += dt) > LASTS && !corpse.pieces.some((p) => p.hold)) { remove(id); continue; } // not out of somebody's hands
         for (const piece of corpse.pieces) {
           piece.update(dt, handsOf);
           a.subVectors(piece.pose.headPos, eyes);

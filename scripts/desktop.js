@@ -25,7 +25,7 @@ const FLAT = [-1, 1].map((s) => turned(BACK, s * 1.45));                        
 const POINT = [-1, 1].map((s) => turned(BACK, s * 0.5));                                      // pushing a button
 const HELLO = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, 1), V(-1, 0, 0), V(0, -1, 0))); // right palm forward, fingers up
 
-// canStrike(aim): would a punch hit somebody? buttons: see buttons.js. offer(aim): what a click would do to somebody in front of you, "grab", "throw" or null (pvp.js), or "pick", "toss" for a barrel (objects.js).
+// canStrike(aim): would a punch hit somebody? buttons: see buttons.js. offer(aim): what a click would do to somebody in front of you, "grab", "throw" or null (pvp.js), or "pick", "toss" for a barrel (objects.js), or "lift", "heave..." for a corpse (corpse_hands.js).
 export function createDesktop({ canvas, computer, gates, buttons, offer, canStrike, onMenu }) {
   const $ = (id) => document.getElementById(id);
   const hud = $("hud"), prompt = $("prompt"), typing = $("typing"), pause = $("pause"), controls = $("controls");
@@ -223,7 +223,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
     press(state, yaw, dt) {
       const free = mode === "play" && playing && !paused && !push, grab = free ? offer(forward(yaw)) : null, found = free && grab !== "grab" && grab !== "throw" ? target(state, yaw) : null; // with a barrel you can still press buttons
       show(prompt, Boolean(found || grab));
-      const words = ` ${found ? (found === "computer" ? "to Interact" : found.words) : grab === "pick" ? "to Pick up" : grab === "toss" ? "to Throw" : grab === "grab" ? `to Grab${canStrike(forward(yaw)) ? ", right-click to Punch" : ""}` : grab === "throw" ? "to Throw, hold R or T to pull apart" : ""}`, key = found ? "E" : "Click";
+      const words = ` ${found ? (found === "computer" ? "to Interact" : found.words) : grab === "pick" || grab === "lift" ? "to Pick up" : grab === "heave" ? "to Throw" : grab === "heave-t" ? "to Throw, hold T to tear in half" : grab === "heave-rt" ? "to Throw, hold R or T to pull apart" : grab === "toss" ? "to Throw" : grab === "grab" ? `to Grab${canStrike(forward(yaw)) ? ", right-click to Punch" : ""}` : grab === "throw" ? "to Throw, hold R or T to pull apart" : ""}`, key = found ? "E" : "Click";
       if ((found || grab) && (prompt.lastChild.textContent !== words || prompt.firstChild.textContent !== key)) { prompt.lastChild.textContent = words; prompt.firstChild.textContent = key; }
       if (use && found === "computer") useComputer();
       else if (use && found) push = { spot: found.spot, time: 0, done: false };

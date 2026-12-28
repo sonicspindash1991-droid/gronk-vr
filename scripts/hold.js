@@ -11,7 +11,8 @@ export const HOLD = {
   ARM: 0.4,          // length of a gronk's hanging arm
   RIP_HEAD: 0.38,    // the cheese pull: how far the head must be pulled up before it comes off
   RIP_BODY: 0.44,    // and how far the two sides of the body before it tears in half
-  SLACK: 0.03        // the first bit does nothing
+  SLACK: 0.03,       // the first bit does nothing
+  PULL_PC: 1.3       // on a PC: how long R or T must be held to rip something apart, in seconds
 };
 export const HEAD = 0, TORSO = 1, ARM_L = 2; // parts; ARM_L + 1 is the right arm
 // The body as balls: [x, y, z, radius, part].
@@ -25,12 +26,19 @@ export const palmOf = (hand, out = V()) => out.set(0, 0, -HOLD.PALM).applyQuater
 // A hand whose fingers point along `dir`.
 export const pointing = (dir, out = Q()) => out.setFromRotationMatrix(m.lookAt(ORIGIN, dir, Math.abs(dir.y) > 0.95 * dir.length() ? SIDE : UP));
 
+// How the hand of a PC player is about to turn when it takes hold of what they look at (desktop.js does not tilt it all the way).
+export function aimTurn(aim) {
+  const y = clamp(aim.y, -0.48, 0.64), flat = Math.hypot(aim.x, aim.z) || 1, k = Math.sqrt(1 - y * y) / flat;
+  return pointing(V(aim.x * k, y, aim.z * k));
+}
 // ---- Where to take hold ----
 // The part of a gronk nearest to a palm: { b: part, p: spot on the skin (body axes), u: how far along the arm, far }, or null.
 export function spotNear(other, palm) {
   let best = null;
   const { headPos, headQuat } = other.pose, back = q.copy(headQuat).invert();
-  for (const [x, y, z, r, part] of BODY) {
+  for (const ball of BODY) {
+    if (other.keep && !other.keep(ball)) continue; // a piece of a corpse does not have everything
+    const [x, y, z, r, part] = ball;
     a.copy(palm).sub(headPos).applyQuaternion(back).sub(b.set(x, y, z)); // from the middle of the ball to the palm
     const far = a.length() - r;
     if (far < (best?.far ?? HOLD.REACH)) best = { b: part, p: a.setLength(Math.max(0.01, Math.min(a.length(), r * 0.9))).add(b).toArray(), u: 1, far };
@@ -51,7 +59,9 @@ export function spotNear(other, palm) {
 export function spotAhead(other, eye, aim) {
   let best = null, least = HOLD.AIM_PC;
   const { headPos, headQuat } = other.pose, back = q.copy(headQuat).invert();
-  for (const [x, y, z, r, part] of BODY) {
+  for (const ball of BODY) {
+    if (other.keep && !other.keep(ball)) continue;
+    const [x, y, z, r, part] = ball;
     b.set(x, y, z).applyQuaternion(headQuat).add(headPos).sub(eye);
     const ahead = b.dot(aim), beside = Math.sqrt(Math.max(0, b.lengthSq() - ahead * ahead)) - r;
     if (ahead < 0 || ahead - r > HOLD.REACH_PC || beside >= least) continue;
@@ -101,7 +111,7 @@ export function solve(hold, hands) {
   if (body.length === 2) {
     const one = grips[anchor], two = grips[hand];
     if (one.b !== two.b) { mode = 1; if (one.b === HEAD) [anchor, hand] = [hand, anchor]; } // the torso stays, the head goes
-    else if (one.b === TORSO && one.p[0] * two.p[0] < 0 && Math.abs(one.p[0] - two.p[0]) > 0.08) mode = 2;
+    else if (one.b === TORSO && Math.abs(one.p[0] - two.p[0]) > 0.1) mode = 2; // one hand further to the side than the other
   }
   const { pos, quat } = hangFrom(grips[anchor], hands[anchor]);
   const at = { palm: palmOf(hands[anchor]), spot: grips[anchor].p };
@@ -109,10 +119,26 @@ export function solve(hold, hands) {
   const g = grips[hand], zero = (body.map((h) => grips[h].z).find(Boolean)) ?? [0, 0, 0];
   const v = palmOf(hands[hand]).sub(pos).applyQuaternion(q.copy(quat).invert()).sub(b.fromArray(g.p)), raw = v.toArray();
   v.sub(b.fromArray(zero));
-  const side = Math.sign(g.p[0]) || 1, rip = mode === 1 ? HOLD.RIP_HEAD : HOLD.RIP_BODY, along = Math.max(0, (mode === 1 ? v.y : v.x * side) - HOLD.SLACK), most = rip * 1.15, loose = along * 0.6;
+  const side = Math.sign(g.p[0] - grips[anchor].p[0]) || 1, rip = mode === 1 ? HOLD.RIP_HEAD : HOLD.RIP_BODY, along = Math.max(0, (mode === 1 ? v.y : v.x * side) - HOLD.SLACK), most = rip * 1.15, loose = along * 0.6;
   if (mode === 1) v.set(clamp(v.x, -loose, loose), Math.min(along, most), clamp(v.z, -loose, loose));
   else v.set(side * Math.min(along, most), clamp(v.y, -loose, loose), clamp(v.z, -loose, loose));
   return { pos, quat, at, rope: -1, arms, pull: { mode, v, side, k: along / rip, anchor, hand, raw } };
+}
+// ---- The cheese pull on a PC ----
+// The right hand holds the body, the left one pulls: mode 1 = the head, 2 = the other side. Returns both grips and the start for pcReach().
+export function pcGrips(mode, hand, quat) {
+  const s = a.set(1, 0, 0).applyQuaternion(hand.quat).dot(b.set(1, 0, 0).applyQuaternion(quat)) > 0 ? 1 : -1; // which of its sides is at the right hand
+  const one = gripOf({ b: TORSO, p: mode === 1 ? [0, -0.3, 0.01] : [s * 0.13, -0.32, 0.06], u: 1 }, hand, quat);
+  const two = gripOf(mode === 1 ? { b: HEAD, p: [0, 0.16, 0.11], u: 1 } : { b: TORSO, p: [-s * 0.13, -0.32, 0.06], u: 1 }, hand, quat);
+  return { one, two, start: { mode, time: 0, spot: two.p, axis: mode === 1 ? [0, 1, 0] : [-s, 0, 0] } };
+}
+// Moves the left hand further and further away. hands: the poses of both hands, one: the grip of the right one.
+export function pcReach(pc, dt, one, hands) {
+  pc.time += dt;
+  const { pos, quat } = hangFrom(one, hands[1]), t = Math.min(1.1, pc.time / HOLD.PULL_PC), far = ((pc.mode === 1 ? HOLD.RIP_HEAD : HOLD.RIP_BODY) + HOLD.SLACK) * t * t * (1.6 - 0.55 * t);
+  hands[0].quat.copy(hands[1].quat);
+  hands[0].pos.fromArray(pc.spot).addScaledVector(a.fromArray(pc.axis), far).applyQuaternion(quat).add(pos).sub(a.set(0, 0, -HOLD.PALM).applyQuaternion(hands[0].quat));
+  hands[0].curls = [0.8, 0.8, 0.8];
 }
 // Follows the hand smoothly. pos, quat: how the body hangs now; both change. time: seconds since it was grabbed.
 // The turning starts a moment later: a hand that has only just closed is often still turning itself.
