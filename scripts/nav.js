@@ -11,8 +11,9 @@ const STEP = 0.3;       // the highest step it walks over: ramps and pallets, bu
 // forbidden(x, z): places it must never stand.
 export function createNav(home, forbidden = () => false) {
   const gateBoxes = new Set(GATES.map((g) => g.box));
-  const solid = MAP_BOXES.filter((b) => !b.clear && !gateBoxes.has(b)); // clear = glass and gratings: they do not block the view
-  const standing = MAP_BOXES.filter((b) => !gateBoxes.has(b) && b.kind !== "quiet");
+  const near = MAP_BOXES.filter((b) => !b.far); // not the pool of DON'T SPLASH: there is nothing to walk to there
+  const solid = near.filter((b) => !b.clear && !gateBoxes.has(b)); // clear = glass and gratings: they do not block the view
+  const standing = near.filter((b) => !gateBoxes.has(b) && b.kind !== "quiet");
   const x0 = Math.min(...standing.map((b) => b.min.x)), z0 = Math.min(...standing.map((b) => b.min.z));
   const nx = Math.ceil((Math.max(...standing.map((b) => b.max.x)) - x0) / CELL), nz = Math.ceil((Math.max(...standing.map((b) => b.max.z)) - z0) / CELL);
   const cx = (i) => x0 + (i + 0.5) * CELL, cz = (k) => z0 + (k + 0.5) * CELL;

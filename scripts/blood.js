@@ -12,7 +12,8 @@ const MOST = 12;         // puddles at once; one more, and the oldest goes
 const CORNERS = 48;
 
 // nav: see nav.js. It knows how high the floor is, so puddles lie flat on ramps too.
-export function createBlood(scene, nav) {
+// order: draws it after other see-through things, like water.
+export function createBlood(scene, nav, order = 0) {
   const drop = new THREE.SphereGeometry(1, 8, 6), list = [], marks = [];
   const wet = () => new THREE.MeshPhongMaterial({ color: "#6e0508", specular: "#8a6a6a", shininess: 90, transparent: true });
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), v = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
@@ -91,7 +92,7 @@ export function createBlood(scene, nav) {
       pool.scale.set(0.001, 1, 0.001);
       const drops = new THREE.InstancedMesh(drop, wet(), Math.ceil(DROPS * amount));
       drops.frustumCulled = false; // its pieces are somewhere else than the mesh itself
-      group.name = "blood";
+      group.name = "blood"; pool.renderOrder = drops.renderOrder = order;
       group.add(pool, drops);
       scene.add(group);
       const pieces = Array.from({ length: drops.count }, () => {

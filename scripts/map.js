@@ -16,6 +16,7 @@
 // - prop(...) places a model from models/, crate(...) a wooden crate, pipe(...) a pipe run.
 // - panel(...) / glow(...) are the lights. They are baked into the walls when the map loads.
 import { carve } from "./level.js";
+import { LOBBY, LOBBY_SPAWN, SPLASH_BOXES, inSplash } from "./splash_map.js";
 
 const rad = (degrees) => (degrees * Math.PI) / 180;
 
@@ -28,14 +29,15 @@ export const KEYBOARD = { pos: [8.93, 0.405, 7.45], yaw: -Math.PI / 2, tilt: 0.1
 // The middle of its screen, which faces west. PC players look at it from close by (desktop.js).
 export const SCREEN = { pos: [9.475, 0.673, 7.25], yaw: -Math.PI / 2 };
 
-// The two maps. SANDBOX lies 20 m east of the main map; nobody can walk from one to the other, the PLAY buttons take you there.
+// The maps. SANDBOX lies 20 m east of the main map, DON'T SPLASH (splash_map.js) 40 m east of that; nobody can walk from one to the other, the PLAY buttons take you there.
 export const PLACES = {
   main: { spawn: SPAWN, keyboard: KEYBOARD, screen: SCREEN },
   sandbox: {
     spawn: { x: 42, y: 0, z: 27.95, yaw: Math.PI }, keyboard: { pos: [41.95, 0.405, 28.83], yaw: Math.PI, tilt: 0.17 }, screen: { pos: [42.15, 0.673, 29.375], yaw: Math.PI }
-  }
+  },
+  splash: { spawn: LOBBY_SPAWN } // no computer here
 };
-export const placeOf = (x) => (x > 20 ? "sandbox" : "main");
+export const placeOf = (x) => (inSplash(x) ? "splash" : x > 20 ? "sandbox" : "main");
 // SANDBOX: past the red line, players who are Rictus can attack you.
 export const PVP = { x: [30, 56], z: [-6, 16] };
 export const inPvp = (p) => p.x > PVP.x[0] && p.x < PVP.x[1] && p.z > PVP.z[0] && p.z < PVP.z[1];
@@ -109,7 +111,7 @@ export const VIEWS = {
   fan: ["fan", "lobby", "game", "bay", "corridor", "doorway"], bay: ["bay", "lobby", "fan", "game", "doorway", "passage"],
   corridor: ["corridor", "fan", "lobby", "game", "hall", "passage"], hall: ["hall", "corridor", "passage", "doorway"],
   passage: ["passage", "hall", "doorway", "bay", "lobby", "game"], doorway: ["doorway", "passage", "hall", "bay", "lobby", "game"],
-  sandbox: ["sandbox"]
+  sandbox: ["sandbox"], splash: ["splash"]
 };
 
 // ================= Building blocks =================
@@ -318,7 +320,7 @@ function podium(x, z, yaw, color, light, mode = null) {
   glow(x, 3.1, z, light, 2.4, 6);
   glow(x + Math.sin(rad(yaw)) * 0.9, 0.95, z + Math.cos(rad(yaw)) * 0.9, light, 0.35, 3);
 }
-podium(8.25, -7.0, -90, "blue", "#5da2ff", { name: "DON'T SPLASH", who: "undertow", size: 1.78, float: 0 }); // not playable yet
+podium(8.25, -7.0, -90, "blue", "#5da2ff", { name: "DON'T SPLASH", who: "undertow", size: 1.78, float: 0, id: "splash" });
 podium(8.25, -2.75, -90, "green", "#9dff3c", { name: "SANDBOX", statue: "#a4ff3a", size: 2.3, float: 0.2, id: "sandbox" });
 podium(-3.9, -3.3, 90, "red", "#ff5a4a");
 podium(-3.9, -7.3, 90, "orange", "#ffa63c");
@@ -493,6 +495,10 @@ for (const [x, z, size, turn, top] of [[42.6, 11.8, 1.15, 8, 0.8], [47.8, 8.6, 1
 crate(48.95, 0, 7.75, 0.8, 31); crate(43.1, 0, 2.55, 0.7, -14);
 for (const [x, z, paint] of [[43.6, 11.35, "bluepaint"], [46.7, 9.3, "redpaint"], [46.55, 8.6, "bluepaint"], [45.2, 3.9, "bluepaint"], [40.5, -1.0, "redpaint"], [51.9, 12.5, "bluepaint"], [37.2, 12.6, "bluepaint"], [49.3, 3.9, "rust"], [41.2, 7.0, "yellowpaint"], [41.85, 7.25, "bluepaint"]]) barrel(x, 0, z, paint, x * 50);
 
+// ================= DON'T SPLASH =================
+// Only the way back is here; the rest is in splash_map.js.
+BUTTONS.push({ id: "main", x: (LOBBY.x[0] + LOBBY.x[1]) / 2, y: 0.74, z: LOBBY.z[1] - 0.06, yaw: Math.PI, words: "REGULAR", prompt: "to go back" });
+
 // ================= Collision boxes =================
 function toBox({ centre: [x, y, z], size: [sx, sy, sz], pitch = 0, kind, grating }) {
   const c = Math.cos(pitch), s = Math.sin(pitch), hx = sx / 2, hy = sy / 2, hz = sz / 2;
@@ -512,4 +518,4 @@ export function placeGate(g, open) {
   for (const k of ["x", "y", "z"]) { b.min[k] = b.centre[k] - b.half[k]; b.max[k] = b.centre[k] + b.half[k]; }
 }
 export const SHADERS = solids.filter((b) => b.shade || b.grating);  // props that cast baked shadows
-export const MAP_BOXES = [...solids.map(toBox), ...GATES.map((g) => g.box), ...GLASS.map((g) => g.box)];
+export const MAP_BOXES = [...solids.map(toBox), ...GATES.map((g) => g.box), ...GLASS.map((g) => g.box), ...SPLASH_BOXES];

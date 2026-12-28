@@ -4,6 +4,7 @@
 // An arm that came off is a piece of its own: it is listed as "player id:0" (left) or "player id:1" (right), also when that player is still alive.
 import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
+import { waterAt } from "./splash_map.js";
 import { depenetrate } from "./locomotion.js";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
 import { ARM_L, HEAD, LIMB, SHOULDERS, TORSO as CHEST, follow, heldHand, limpHand, looseArm, pointing, shoulderGrip, shoulderOf, solve, spotAhead, spotNear } from "./hold.js";
@@ -32,6 +33,11 @@ const KEEP = { "arm-l": () => false, "arm-r": () => false, whole: () => true, bo
 // Bits of bone that stick out where it was torn.
 function bones(kind) {
   const parts = [], knob = (x, y, z, sx, sy, sz) => parts.push(new THREE.SphereGeometry(1, 9, 7).scale(sx, sy, sz).translate(x, y, z));
+  if (kind === "face") { // what is left of the skull behind a face that was bitten off
+    for (const s of [-1, 1]) { knob(s * 0.052, -0.052, 0.048, 0.02, 0.011, 0.014); knob(s * 0.066, 0.012, 0.052, 0.01, 0.024, 0.012); parts.push(new THREE.TorusGeometry(0.027, 0.0065, 6, 14).rotateX(0.1).translate(s * 0.034, 0.004, 0.045)); }
+    for (let i = -3; i <= 3; i++) knob(i * 0.0135, -0.088 + Math.abs(i) * 0.002, 0.034 + Math.abs(i) * 0.004, 0.0055, 0.0095, 0.0055);
+    return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
+  }
   if (kind === "head") for (let i = 0; i < 3; i++) knob(0.004 * i, -0.135 - i * 0.03, 0.117 + 0.006 * i, 0.024 - i * 0.002, 0.013, 0.022 - i * 0.002);
   else if (ARMS.includes(kind)) { const s = kind === "arm-r" ? 1 : -1; parts.push(new THREE.CapsuleGeometry(0.014, 0.05, 4, 9).rotateZ(Math.PI / 2).translate(s * 0.135, -0.2, 0.117)); knob(s * 0.108, -0.192, 0.117, 0.021, 0.02, 0.02); knob(s * 0.112, -0.212, 0.119, 0.017, 0.015, 0.017); }
   else if (kind === "body") for (let i = 0; i < 2; i++) knob(0, -0.118 + i * 0.027, 0.117, 0.025, 0.013, 0.023);
@@ -53,7 +59,7 @@ function boneMesh(kind) {
 class Piece {
   // lost: which arms are gone, [left, right].
   constructor(kind, monkey, scene, lost = [false, false]) {
-    Object.assign(this, { kind, monkey, scene, shape: SHAPES[kind], hold: null, awake: true, still: 0, rest: 0, boxes: null, boxesAt: null, limb: ARMS.indexOf(kind), lost: [Boolean(lost[0]), Boolean(lost[1])] });
+    Object.assign(this, { kind, monkey, scene, shape: SHAPES[kind], hold: null, awake: true, still: 0, rest: 0, boxes: null, boxesAt: null, limb: ARMS.indexOf(kind), pin: null, thrown: false, knock: null, lost: [Boolean(lost[0]), Boolean(lost[1])] });
     this.points = this.shape.map(() => ({ now: V(), old: V() }));
     this.arms = [0, 1].map((i) => (kind === "head" || this.limb >= 0 || lost[i] || (kind === "left" && i === 1) || (kind === "right" && i === 0) ? null : { now: V(), old: V() }));
     this.pairs = [];
@@ -66,6 +72,14 @@ class Piece {
     monkey.show({ head: kind === "whole" || kind === "head", torso: kind !== "head" && this.limb < 0 });
     monkey.damage?.tear(kind);
     this.scar();
+  }
+  // The front of the head was bitten off.
+  loseFace() {
+    this.faceless = true;
+    this.monkey.damage?.bite();
+    for (const name of ["Nose", "Eye_L", "Eye_R"]) this.monkey.missing.add(name);
+    this.monkey.setHeadVisible(this.monkey.headVisible);
+    this.bones = boneMesh("face"); this.scene.add(this.bones);
   }
   // Shows where its arms were.
   scar() { this.monkey.damage?.lose([this.lost[0] && this.kind !== "right" && this.kind !== "head", this.lost[1] && this.kind !== "left" && this.kind !== "head"]); }
@@ -98,7 +112,9 @@ class Piece {
   }
   // ropes: the arms it hangs by, arms: where those are held, see solve(): [{ palm, u } or null, ...].
   step(ropes = null, arms = ropes) {
-    const g = GRAVITY * STEP * STEP, fall = (p, heavy = 1) => { a.subVectors(p.now, p.old).multiplyScalar(0.996); if (a.length() > 12 * STEP) a.setLength(12 * STEP); p.old.copy(p.now); p.now.add(a); p.now.y -= g * heavy; };
+    const g = GRAVITY * STEP * STEP, fall = (p, heavy = 1) => { a.subVectors(p.now, p.old).multiplyScalar(0.996); const most = (this.thrown ? 15 : 12) * STEP; if (a.length() > most) a.setLength(most); p.old.copy(p.now); p.now.add(a); p.now.y -= g * heavy;
+      const deep = waterAt(p.now.x, p.now.z) - p.now.y; // it floats
+      if (deep > 0) { p.now.y += g * heavy * Math.min(1.9, 0.4 + deep * 9); p.old.lerp(p.now, 0.045); } };
     this.points.forEach((p, i) => fall(p, ropes ? [0.8, 0.8, 1.9, 0.3][i] : 1)); // hanging by an arm, the hips are the heavy end
     for (let k = 0; k < 6; k++) {
       ropes?.forEach((rope, i) => { // the shoulder cannot get further from the hand than the arm is long
@@ -121,7 +137,7 @@ class Piece {
       if (!out.normals.length) return;
       p.now.set(out.pos.x, out.pos.y, out.pos.z);
       a.subVectors(p.now, p.old);
-      for (const w of out.normals) { const into = a.x * w.x + a.y * w.y + a.z * w.z; a.x -= w.x * into; a.y -= w.y * into; a.z -= w.z * into; }
+      for (const w of out.normals) { const into = a.x * w.x + a.y * w.y + a.z * w.z; if (this.thrown && into < -4 * STEP) { this.knock = { at: p.now.clone(), n: { x: w.x, y: w.y, z: w.z } }; this.thrown = false; } a.x -= w.x * into; a.y -= w.y * into; a.z -= w.z * into; }
       p.old.copy(p.now).addScaledVector(a, -0.72); // slides on, but not far
     };
     this.points.forEach((p, i) => bump(p, this.shape[i][3]));
@@ -172,14 +188,20 @@ class Piece {
       this.draw(now.pull && this.can.includes(3) ? now.pull : null);
       return true;
     }
-    const pull = now.pull && this.can.includes(now.pull.mode) ? now.pull : null, pos = this.pose.headPos.clone(), quat = this.pose.headQuat.clone(), arms = this.arms.map((arm) => arm?.now.clone() ?? null), old = this.arms.map((arm) => arm?.old.clone() ?? null);
+    const pull = now.pull && this.can.includes(now.pull.mode) ? now.pull : null, pos = this.pose.headPos.clone(), quat = this.pose.headQuat.clone();
     follow(now, pos, quat, dt, hold.time, 18);
+    this.hang(pos, quat, dt, now.arms, pull);
+    return true;
+  }
+  // Somebody has hold of it: only the arms swing. held: where the arms are held, see solve().
+  hang(pos, quat, dt, held = [null, null], pull = null) {
+    const arms = this.arms.map((arm) => arm?.now.clone() ?? null), old = this.arms.map((arm) => arm?.old.clone() ?? null);
     this.place(pos, quat, undefined, null, arms);
     this.arms.forEach((arm, i) => {
       if (!arm) return;
       arm.old.copy(old[i]);
       const shoulder = shoulderOf(i, pos, quat, pull);
-      if (now.arms[i]) { heldHand(shoulder, now.arms[i], arm.now); arm.old.copy(arm.now); return; }
+      if (held[i]) { heldHand(shoulder, held[i], arm.now); arm.old.copy(arm.now); return; }
       for (let t = 0; t < dt; t += STEP) { // only the arms swing
         a.subVectors(arm.now, arm.old).multiplyScalar(0.97); if (a.length() > 9 * STEP) a.setLength(9 * STEP);
         arm.old.copy(arm.now); arm.now.add(a); arm.now.y -= GRAVITY * STEP * STEP;
@@ -188,9 +210,9 @@ class Piece {
       }
     });
     this.draw(pull);
-    return true;
   }
   update(dt, handsOf) {
+    if (this.pin) { this.hang(this.pin.pos, this.pin.quat, dt); return; }
     if (this.hold && this.carried(dt, handsOf)) return;
     if (!this.awake) return;
     this.nearby();
@@ -240,9 +262,9 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
     clear() { for (const id of [...all.keys()]) remove(id); },
     // starts: where every piece begins; one is enough for all. hands: where the hands were, or null.
     // hold: null, or { by, hands: [which hand has piece 0, piece 1], grips }: the pieces stay in the hands that tore them off.
-    // kinds: which pieces there are, instead of mode and side.
+    // kinds: which pieces there are, instead of mode and side. faceless: its face was bitten off.
     // lost: which arms were already gone, for every piece or a list with one for each.
-    add(id, { color, wounds = [], lost = [false, false], losts = null, mode = 0, side = 1, kinds = piecesOf(mode, side), starts, hold = null, hands = null, age = 0 }) {
+    add(id, { color, wounds = [], lost = [false, false], losts = null, mode = 0, side = 1, kinds = piecesOf(mode, side), starts, hold = null, hands = null, age = 0, faceless = false }) {
       const first = read(starts[0]);
       remove(id); // only one for each player
       for (const key of [`${id}:0`, `${id}:1`]) { const limb = all.get(key); if (limb?.old) remove(key); else if (limb) limb.old = true; } // and no arms from the life before
@@ -250,6 +272,7 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
       const pieces = kinds.map((kind, i) => new Piece(kind, makeBody(color), scene, losts?.[i] ?? lost));
       pieces.forEach((piece, i) => {
         piece.monkey.damage?.set(wounds);
+        if (faceless && piece.kind === "whole") piece.loseFace();
         const start = read(starts[i]) ?? first, apart = V();
         if (!starts[i] && mode) { // they come apart a little
           if (piece.kind === "head") apart.set(0, mode === 1 ? 0.3 : 0.06, 0); else if (mode === 2) apart.set(piece.kind === "left" ? -0.12 : 0.12, 0, 0);
@@ -336,16 +359,18 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
       const corpse = all.get(id), round = (l) => l.map((x) => Math.round(x * 1000) / 1000), at = ({ pose }) => ({ p: round(pose.headPos.toArray()), q: round(pose.headQuat.toArray()) });
       const x = [0, 1].filter((i) => all.has(`${id}:${i}`)).map((i) => { const limb = all.get(`${id}:${i}`); return { i, a: Math.round(limb.age), ...at(limb.pieces[0]) }; }); // loose arms
       if (!corpse && !x.length) return null;
-      return { ...(corpse && { k: corpse.pieces.map((p) => p.kind), a: Math.round(corpse.age), r: corpse.pieces.map(at), o: corpse.pieces.map((p) => p.lost.map(Number)) }), ...(x.length && { x }) };
+      return { ...(corpse && { k: corpse.pieces.map((p) => p.kind), a: Math.round(corpse.age), r: corpse.pieces.map(at), o: corpse.pieces.map((p) => p.lost.map(Number)), ...(corpse.pieces[0].faceless && { f: 1 }) }), ...(x.length && { x }) };
     },
-    // eyes, front: where the player looks from, so nothing behind their back is drawn. here: is the player on this map?
-    update(dt, eyes, front, here) {
+    // eyes, front: where the player looks from, so nothing behind their back is drawn. here(x): is that on the map the player is on?
+    // onKnock(piece, { at, n }): a thrown body hit something hard.
+    update(dt, eyes, front, here, onKnock = () => {}) {
       for (const [id, corpse] of [...all]) {
         if ((corpse.age += dt) > LASTS && !corpse.pieces.some((p) => p.hold)) { remove(id); continue; } // not out of somebody's hands
         for (const piece of corpse.pieces) {
           piece.update(dt, handsOf);
+          if (piece.knock) { onKnock(piece, piece.knock); piece.knock = null; }
           a.subVectors(piece.pose.headPos, eyes);
-          const far = a.length(), seen = here && (far < 1.6 || a.dot(front) > -0.15 * far);
+          const far = a.length(), seen = here(piece.pose.headPos.x) && (far < 1.6 || a.dot(front) > -0.15 * far);
           piece.monkey.group.visible = seen; if (piece.bones) piece.bones.visible = seen;
         }
       }

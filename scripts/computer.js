@@ -59,7 +59,7 @@ key("UP", UP, 0.42, 2); key("LEFT", LEFT, 0.332, 3); key("DOWN", DOWN, 0.42, 3);
 const placed = ({ pos, yaw, tilt }) => new THREE.Matrix4().compose(new THREE.Vector3(...pos),
   new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), tilt)), new THREE.Vector3(1, 1, 1));
 // The computers on the different maps are one and the same: whatever you do on one shows on all of them.
-const boards = Object.fromEntries(Object.entries(PLACES).map(([name, { keyboard }]) => { const m = placed(keyboard); return [name, { place: m, unplace: m.clone().invert() }]; }));
+const boards = Object.fromEntries(Object.entries(PLACES).filter(([, { keyboard }]) => keyboard).map(([name, { keyboard }]) => { const m = placed(keyboard); return [name, { place: m, unplace: m.clone().invert() }]; }));
 
 // All keycaps are one mesh and all their labels another; a pressed key moves its own corners.
 export function buildKeys(scene, lit, capMaterial) {
@@ -278,7 +278,7 @@ export function createComputer(setKey, events = {}) {
     clock += dt;
     if (clock > 0.55) { clock = 0; if (PAGES[page] === "CODE") { cursor = !cursor; refresh(); } }
   }
-  return { update, press, refresh, tap, keySpot, setPC, keySide: (id) => (KEYS.find((k) => k.id === id).x < -0.12 ? 0 : 1), setPlace(name) { here = name; }, get desk() { return PLACES[here]; }, setColor(hex) { color = hex; refresh(); },
+  return { update, press, refresh, tap, keySpot, setPC, keySide: (id) => (KEYS.find((k) => k.id === id).x < -0.12 ? 0 : 1), setPlace(name) { if (boards[name]) here = name; }, get desk() { return PLACES[here]; }, setColor(hex) { color = hex; refresh(); },
     // Called by the game whenever the room changes: { room, state, players }.
     setNet(status) { net = status; message = ""; refresh(); }, get page() { return PAGES[page]; } };
 }

@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
-import { BLOCKS, GATES, LEVEL, LIGHTS, MIRROR, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SIGNS, STATUES, VIEWS, WALKWAYS } from "./map.js";
+import { BLOCKS, GATES, LEVEL, LIGHTS, MIRROR, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SIGNS, STATUES, VIEWS, WALKWAYS, placeOf } from "./map.js";
 import { LightBaker, tone } from "./level.js";
 import { dotTexture, labelTexture, picture } from "./signs.js";
 import { buildKeys, screenTexture } from "./computer.js";
@@ -16,8 +16,10 @@ import { FUR, RICTUS_SIZE } from "./rictus.js";
 import { retry } from "./retry.js";
 import assets from "./assets.js";
 
+export const MIST = { color: "#a5d0f2", near: 9, far: 58 }; // the damp air of the pool
 export const SKY = "#0d0f14"; // the dark beyond the walls
-export function applyAtmosphere(scene) {
+export function applyAtmosphere(scene, place = "main") {
+  if (place === "splash") { scene.background = new THREE.Color(MIST.color); scene.fog = new THREE.Fog(MIST.color, MIST.near, MIST.far); return; }
   scene.background = new THREE.Color(SKY);
   scene.fog = new THREE.Fog("#22242a", 14, 75);
 }
@@ -85,6 +87,7 @@ function hazardTexture() {
 class Batches {
   constructor(baker, materials) { this.baker = baker; this.materials = materials; this.lists = new Map(); this.light = [0, 0, 0]; }
   zone(x, y, z) {
+    if (placeOf(x) === "splash") return "splash";
     let best = "lobby", near = Infinity;
     for (const { box, zone, fill } of ROOMS) {
       if (fill) continue;
@@ -476,14 +479,17 @@ export async function buildWorld(scene, monkey, rictus) {
   // everything: draw all areas, even hidden ones (test.html, where the camera flies through walls).
   function update(dt, at, eye = at, everything = false) {
     hideUnseen(eye, everything);
-    baker.sample(at.x, at.y, at.z, 0, 1, 0, false, above);
-    baker.sample(at.x, at.y, at.z, 0, -1, 0, false, below);
+    if (placeOf(at.x) === "splash") { above.splice(0, 3, 0.62, 0.8, 0.95); below.splice(0, 3, 0.3, 0.5, 0.62); } // bright and blue everywhere
+    else {
+      baker.sample(at.x, at.y, at.z, 0, 1, 0, false, above);
+      baker.sample(at.x, at.y, at.z, 0, -1, 0, false, below);
+    }
     const blend = Math.min(1, dt * 6);
     sky.color.lerp(wantSky.setRGB(...above.map((v) => tone(v) * 0.85)), blend);
     sky.groundColor.lerp(wantGround.setRGB(...above.map((v, i) => tone(v * 0.45 + below[i] * 0.4))), blend);
     key.color.copy(sky.color);
   }
-  return { mirror: buildMirror(scene, materials), gateMeshes, buttonMeshes, glass, keys, sees, update, makeBarrel };
+  return { undertow, mirror: buildMirror(scene, materials), gateMeshes, buttonMeshes, glass, keys, sees, update, makeBarrel };
 }
 
 // ---- Mirror ----

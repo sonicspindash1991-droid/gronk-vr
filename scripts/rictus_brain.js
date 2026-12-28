@@ -2,7 +2,10 @@
 // The numbers in RICTUS are the ones to tune. Distances in metres, times in seconds.
 export const RICTUS = {
   HOME: { x: -45.5, y: -3, z: 17.5 }, // where he starts (y = the floor)
-  SAFE_AREA: { x: [-11.75, 11], z: [-14, 12.75] }, // the lobby with the computer, and the hall behind it: he never goes in here
+  SAFE_AREAS: [                       // he never goes in here, and leaves everybody in here alone
+    { x: [-11.75, 11], z: [-14, 12.75] },   // the lobby with the computer, and the hall behind it
+    { x: [-24.5, -11.75], z: [-0.5, 8.75] } // the room with the mirror: he stops at the top of the ramp
+  ],
   ROAM: 24,            // while nobody is in sight he stays within this distance of home
   WALK: 1.1, RUN: 4.4, // metres per second
   SEE: 16,             // how far he sees
@@ -21,8 +24,8 @@ export const STATES = ["idle", "walk", "notice", "run", "kill"];
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-// Is (x, z) in the safe area?
-export function isSafe(x, z) { const a = RICTUS.SAFE_AREA; return x > a.x[0] && x < a.x[1] && z > a.z[0] && z < a.z[1]; }
+// Is (x, z) in a safe area?
+export const isSafe = (x, z) => RICTUS.SAFE_AREAS.some((a) => x > a.x[0] && x < a.x[1] && z > a.z[0] && z < a.z[1]);
 
 // gateOpen(i): is gate i open? onState(self): called whenever he starts something new.
 export function createBrain(nav, { gateOpen = () => false, onState = () => {} } = {}) {

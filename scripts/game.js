@@ -27,6 +27,8 @@ import { labelTexture } from "./signs.js";
 import { KILL } from "./rictus_brain.js";
 import { packWounds, surface, unpackWounds, woundPlace } from "./damage.js";
 import { createDesktop } from "./desktop.js";
+import { createSplash } from "./splash.js";
+import { BITE, heldAt } from "./undertow.js";
 var SMOOTH_TURN = Math.PI / 6; // radians per second for each step of TURN SPEED
 var CURL_SPEED = 18;
 const RICTUS_FAST = 1.18;                              // how much faster than a gronk Rictus runs on a PC
@@ -56,7 +58,7 @@ async function createGame(container, options) {
   let rictusNews = false;
   const sounds = loadSounds(); // the Play button waits for them
   const monster = loadRictus();
-  const [{ mirror, gateMeshes, buttonMeshes, glass, keys, sees, makeBarrel, update: updateWorld }, rictus, rictusModel] = await Promise.all([buildWorld(scene, template, monster), createRictus(scene, {
+  const [{ undertow, mirror, gateMeshes, buttonMeshes, glass, keys, sees, makeBarrel, update: updateWorld }, rictus, rictusModel] = await Promise.all([buildWorld(scene, template, monster), createRictus(scene, {
     model: monster,
     gateOpen: (i) => gates.gates[i].open > 0.85,
     onCatch(id) { if (id === net.id) startDying(); }, onState() { rictusNews = true; }
@@ -68,7 +70,7 @@ async function createGame(container, options) {
   const rig = new THREE3.Group;
   rig.add(camera);
   scene.add(rig);
-  // Where the player is ("main" or "sandbox"), and what they are ("gronk" or "rictus"; Rictus only in SANDBOX).
+  // Where the player is ("main", "sandbox" or "splash"), and what they are ("gronk" or "rictus"; Rictus only in SANDBOX).
   let place = "main", form = "gronk", colorNow = options.color;
   const makeBody = (what, color) => (what === "rictus" ? new Monkey(rictusModel, FUR, RICTUS_SIZE) : new Monkey(template, color, undefined, { wounds: true })); // Rictus keeps his own colour
   const bodies = { gronk: makeBody("gronk", options.color), rictus: makeBody("rictus") };
@@ -158,12 +160,13 @@ async function createGame(container, options) {
         }
         return;
       }
+      if (["round", "round?", "sink", "under"].includes(name)) { if (remotes.has(from)) splash.receive(name, data, from); return; }
       if (name === "obj") { if (data && remotes.has(from)) objects.receive(data, from); return; }
       if (["cgrab", "cfree", "drop", "crip"].includes(name)) { if (Number.isInteger(data?.i) && remotes.has(from)) corpseHands.receive(name, data, from); return; }
       if (name === "corpse") { // somebody died before we came in
         const look = { color: /^#[0-9a-f]{6}$/i.test(data?.h) ? data.h : "#555555", wounds: unpackWounds(data?.w) ?? [] }, old = (a) => (Number.isFinite(a) ? Math.max(0, a) : 0);
         if (Array.isArray(data?.x)) for (const x of data.x.slice(0, 2)) { const i = x?.i === 0 ? 0 : 1; if (!corpses.all.has(`${from}:${i}`)) corpses.addArm(from, i, { ...look, start: x, age: old(x?.a) }); }
-        if (!corpses.all.has(from) && Array.isArray(data?.r) && data.r.length && data.r.length <= 3) corpses.add(from, { ...look, losts: Array.isArray(data.o) ? data.r.map((_, i) => [0, 1].map((k) => data.o[i]?.[k] === 1)) : null, kinds: Array.isArray(data.k) && data.k.length === data.r.length && data.k.every((k) => KINDS.includes(k)) ? data.k : data.r.map(() => "whole"), starts: data.r, age: old(data.a) });
+        if (!corpses.all.has(from) && Array.isArray(data?.r) && data.r.length && data.r.length <= 3) corpses.add(from, { ...look, losts: Array.isArray(data.o) ? data.r.map((_, i) => [0, 1].map((k) => data.o[i]?.[k] === 1)) : null, kinds: Array.isArray(data.k) && data.k.length === data.r.length && data.k.every((k) => KINDS.includes(k)) ? data.k : data.r.map(() => "whole"), starts: data.r, age: old(data.a), faceless: data.f === 1 });
         return;
       }
       if (name === "rictus") { if (from === leader()) rictus.brain.copy(data); return; }
@@ -234,6 +237,11 @@ async function createGame(container, options) {
         target.hands[i] = spare;
       });
       moveCarried(id, remote, target, dt);
+      const sea = place === "splash" ? splash.victim(id) : null;
+      if (sea) { // in the hands of Undertow
+        target.headPos.copy(sea.pos); target.headQuat.copy(sea.quat);
+        target.hands.forEach((h, i) => { if (h) { shoulderOf(i, sea.pos, sea.quat, null, shoulder); limpHand(h, wanted.set(Math.sin(performance.now() / 70 + i * 2) * 0.1 + (i ? 0.1 : -0.1), -0.34, Math.cos(performance.now() / 85 + i) * 0.12).applyQuaternion(sea.quat).add(shoulder), shoulder); } });
+      }
       monkey.setMouth(now.mouth);
       monkey.setPose(target);
     }
@@ -298,6 +306,14 @@ async function createGame(container, options) {
     dying = { time: 0, turn: Math.atan2(Math.sin(want - now), Math.cos(want - now)), turned: 0, bitten: false };
     for (const hand of [0, 1]) buzz(hand, 0.9, 260);
   }
+  // Undertow has me: I hang in front of her face, she bites, everything goes black, and I am back in the lobby.
+  function pulledUnder(attack) {
+    if (dying) return;
+    const look = tmp.set(0, 0, -1).applyQuaternion(pose.headQuat), turn = Math.atan2(attack.dir.x, attack.dir.z) - Math.atan2(-look.x, -look.z);
+    spot = null;
+    dying = { time: 0, turn: Math.atan2(Math.sin(turn), Math.cos(turn)), turned: 0, bitten: false, script: { BITE: BITE.SNAP, END: BITE.END }, held: (t) => heldAt(attack, Math.min(t, BITE.THROW)).pos, water: true };
+    for (const hand of [0, 1]) buzz(hand, 1, 300);
+  }
   // Thrown into a wall: black at once, then back to the start of SANDBOX.
   const SPLAT = { BLACK: 0.09, END: 1.5 };
   function splat(p, n, kind) {
@@ -334,6 +350,33 @@ async function createGame(container, options) {
     const starts = [start];
     if (torn.mode === 1 && pull && Array.isArray(start.p) && Array.isArray(start.q)) { const up = wanted.copy(pull.v).applyQuaternion(sentTurn.fromArray(start.q)); starts.push({ ...start, p: start.p.map((v, i) => v + up.getComponent(i)) }); } // the head was already up there
     corpses.add(id, { color, wounds: monkey.damage?.list ?? [], lost, starts, hands: last.hands.map((h) => h && h.pos.clone()), ...torn });
+  }
+  // ---- DON'T SPLASH (splash.js) ----
+  let spot = null; // where I start again, when that is not the usual place
+  const swimmers = new Map(); // the other players, as splash.js wants them
+  const splash = createSplash({
+    scene, model: undertow, nav: rictus.nav, corpses, say: announce,
+    others: { get: (id) => swimmers.get(id), [Symbol.iterator]: () => swimmers[Symbol.iterator]() },
+    me: { id: net.id, get head() { return pose.headPos; }, get state() { return state; }, send: (name, data) => net.sendEvent(name, data), order: () => (net.status.state === "ONLINE" ? net.order : [net.id]), caught: pulledUnder,
+      warp(to) { if (trip || dying || introActive) return false; trip = { to: place, time: 0, spot: to }; return true; } },
+    bitten(id, attack, { pos, quat }) {
+      const mine = id === net.id, who = mine ? { monkey: bodies.gronk, color: colorNow, pose, lost: pvp.lost.slice() } : remotes.get(id);
+      if (!who) return null;
+      if (!mine) who.gone = BITE.END - BITE.SNAP + 0.7; // out of sight until they are back in the lobby
+      const list = (v) => v.toArray().map((x) => Math.round(x * 1000) / 1000);
+      corpses.add(id, { color: who.color, wounds: who.monkey.damage?.list ?? [], lost: who.lost, starts: [{ p: list(pos), q: list(quat), v: [0, 0, 0] }], hands: who.pose.hands.map((h) => h && h.pos.clone()), faceless: true });
+      return corpses.all.get(id) ?? null;
+    },
+    sound: (name, at, how) => { if (place === "splash") void rictus.sounds.play(name, at, how); }
+  });
+  function seeSwimmers() {
+    for (const id of [...swimmers.keys()]) if (!remotes.has(id)) swimmers.delete(id);
+    for (const [id, remote] of remotes) { const known = swimmers.get(id) ?? {}; swimmers.set(id, Object.assign(known, { pose: remote.pose, quiet: remote.smoother.quiet, here: placeOf(remote.pose.headPos.x) === "splash" && remote.pose.headPos.x < 500 })); }
+  }
+  function updateSplash(dt) {
+    if (place !== "splash") return;
+    seeSwimmers();
+    splash.update(dt, renderer, !dying && !trip && !introActive, front.set(0, 0, -1).applyQuaternion(pose.headQuat));
   }
   const leaveMine = (c, torn, pull) => leave(net.id, { monkey: bodies.gronk, color: colorNow, pose, lost: pvp.lost.slice() }, c, torn, pull);
   function clear(a, b) { return !rictus.nav.hit(a, b, MAP_BOXES); } // nothing in between?
@@ -438,16 +481,17 @@ async function createGame(container, options) {
   }
   function stepDying(dt) {
     dying.time += dt;
+    const { BITE: snap, END } = dying.script ?? KILL;
     if (dying.splat) { if (dying.time >= SPLAT.END) { dying = null; fade = 1; toStart(); } return; }
     const k = Math.min(1, dying.time / 0.25);
     yaw += dying.turn * (k - dying.turned); // turn the player towards him
     dying.turned = k;
-    if (!dying.bitten && dying.time >= KILL.BITE) { dying.bitten = true; corpses.remove(net.id); for (const hand of [0, 1]) buzz(hand, 1, 350); }
-    if (dying.time < KILL.END) return;
+    if (!dying.bitten && dying.time >= snap) { dying.bitten = true; if (!dying.water) corpses.remove(net.id); for (const hand of [0, 1]) buzz(hand, 1, 350); }
+    if (dying.time < END) return;
     dying = null; fade = 1;
     toStart();
   }
-  const home = () => PLACES[place].spawn;
+  const home = () => spot ?? PLACES[place].spawn;
   // Become a gronk or Rictus.
   function setForm(what) {
     if (form === what) return;
@@ -471,18 +515,24 @@ async function createGame(container, options) {
     if (!trip) return;
     trip.time += dt;
     if (trip.time < FADE_OUT) return;
-    setPlace(trip.to);
+    const { to, spot: next = null } = trip;
+    if (to !== place) setPlace(to);
+    spot = next;
     trip = null; fade = 1;
     toStart();
   }
   function setPlace(to) {
     objects.dropAll();
     pvp.reset();
-    place = to;
+    if (place === "splash" && to !== "splash") splash.leave();
+    const arrived = to === "splash" && place !== "splash";
+    place = to; spot = null;
     computer.setPlace(to);
+    applyAtmosphere(scene, to);
+    if (arrived) { seeSwimmers(); splash.enter(); }
     if (to !== "sandbox") setForm("gronk");
   }
-  const ACTIONS = { sandbox: () => travel("sandbox"), main: () => travel("main"), "spawn-blue": () => objects.spawn("blue"), "spawn-red": () => objects.spawn("red"), "be-gronk": () => setForm("gronk"), "be-rictus": () => setForm("rictus") };
+  const ACTIONS = { splash: () => travel("splash"), sandbox: () => travel("sandbox"), main: () => travel("main"), "spawn-blue": () => objects.spawn("blue"), "spawn-red": () => objects.spawn("red"), "be-gronk": () => setForm("gronk"), "be-rictus": () => setForm("rictus") };
   // Words in front of the eyes for a moment, in VR and on a PC.
   const banner = new THREE3.Mesh(new THREE3.PlaneGeometry(1, 1), new THREE3.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false }));
   banner.renderOrder = 990; banner.visible = false; banner.position.set(0, 0.34, -1.3);
@@ -515,7 +565,7 @@ async function createGame(container, options) {
   function updateBlack(dt) {
     if (introActive) return;
     fade = Math.max(0, fade - dt / 0.7);
-    blackMat.opacity = dying ? Number(dying.time >= (dying.splat ? SPLAT.BLACK : KILL.BITE - 0.03)) : trip ? Math.max(fade, Math.min(1, trip.time / (FADE_OUT - 0.03))) : fade;
+    blackMat.opacity = dying ? Number(dying.time >= (dying.splat ? SPLAT.BLACK : (dying.script ?? KILL).BITE - 0.03)) : trip ? Math.max(fade, Math.min(1, trip.time / (FADE_OUT - 0.03))) : fade;
     introGroup.visible = blackMat.opacity > 0;
     logoPlane.visible = false;
   }
@@ -732,14 +782,14 @@ async function createGame(container, options) {
   // The same for a player on a PC: desktop.js stands in for the headset and the controllers.
   function stepPC(dt) {
     if (dying) { stepDying(dt); desktop.caught(dt); }
-    if (pvp.tip || pvp.held) desktop.stunned(dt, Boolean(pvp.tip));
+    if (pvp.tip || pvp.held || splash.swimming) desktop.stunned(dt, Boolean(pvp.tip));
     const { lost } = pvp;
     state.arms = 2 - Number(lost[0]) - Number(lost[1]); desktop.setArms(lost);
     yaw = desktop.look(yaw);
     const input = { head: { x: 0, y: WALK.EYES * state.size, z: 0 }, hands: [null, null] };
     stepWorld(dt, input, introActive || dying || pvp.tip || pvp.hang ? [null, null] : desktop.press(state, yaw, dt), (boxes, free) => {
       if (introActive) return;
-      if (free) yaw = desktop.move(state, boxes, dt, yaw);
+      if (free) yaw = desktop.move(state, boxes, dt, yaw, home());
       desktop.head(state, yaw, dt, pose.headPos, pose.headQuat);
       desktop.hands(state, yaw, dt, pose.headPos, boxes, handPoses, pvp.full || objects.full || corpseHands.full);
       state.hands.forEach((hand, i) => { if (pvp.tip || pvp.hang || lost[i]) hand.touching = false; });
@@ -817,12 +867,12 @@ async function createGame(container, options) {
       wasBroken[i] = g.broken;
     });
     if (dying?.splat) { state.vel = { x: 0, y: 0, z: 0 }; carryHands(input); }
-    else if (dying) { // Rictus carries the player; walls and gravity do not matter
-      const at = rictus.held(dying.time);
+    else if (dying) { // Rictus or Undertow carries the player; walls and gravity do not matter
+      const at = dying.held ? dying.held(dying.time) : rictus.held(dying.time);
       state.pos = { x: at.x - input.head.x, y: at.y - input.head.y, z: at.z - input.head.z };
       state.vel = { x: 0, y: 0, z: 0 };
       carryHands(input);
-    } else { const near = boxesNear(headAt); move(near, introActive || !pvp.moveMe(dt, input.head, near)); }
+    } else { const near = boxesNear(headAt); move(near, introActive || !(splash.float(dt, state, input.head) || pvp.moveMe(dt, input.head, near))); }
     // Every surface vibrates and plays its own step sound, except glass, which only vibrates.
     for (let i = 0; i < 2; i++) {
       const hand = state.hands[i];
@@ -937,7 +987,8 @@ async function createGame(container, options) {
     updateVoices();
     if (!introActive) computer.update(Math.min(dt, 0.1), (inVR || demoOverride) && !dying ? readFingertips() : [null, null]);
     if (active) explosions.update(Math.min(dt, 0.1), place === "sandbox");
-    if (active) corpses.update(Math.min(dt, 0.1), pose.headPos, front.set(0, 0, -1).applyQuaternion(inVR ? pose.headQuat : camera.quaternion), place === "sandbox");
+    if (active) corpses.update(Math.min(dt, 0.1), pose.headPos, front.set(0, 0, -1).applyQuaternion(inVR ? pose.headQuat : camera.quaternion), (x) => placeOf(x) === place, (piece, hit) => { if (place === "splash") splash.knock(hit); });
+    if (active) updateSplash(Math.min(dt, 0.1));
     if (active || demoOverride) updateRictus(Math.min(dt, 0.1), active && !introActive);
     else rictus.rig.group.visible = false;
     updateIntro();
@@ -1021,7 +1072,7 @@ async function createGame(container, options) {
   renderer.xr.addEventListener("sessionstart", onStart);
   renderer.xr.addEventListener("sessionend", onEnd);
   if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-    window.__gronk = { pvp, corpses, corpseHands, objects, explosions, buttons, travel, setForm, bodies, get place() { return place; }, get form() { return form; }, get player() { return player; }, moveCarried, updateBanner, pulls, desktop, enterPC, leavePC, stepPC, toStart, setYaw(value) { yaw = value; }, rictus, updateRictus, updateBlack, updateRemotes, leader, get dying() { return dying; }, setAudio: useContext, soundContext, net, voice, remotes, pose, sendPose, state, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
+    window.__gronk = { splash, updateSplash, get trip() { return trip; }, pvp, corpses, corpseHands, objects, explosions, buttons, travel, setForm, bodies, get place() { return place; }, get form() { return form; }, get player() { return player; }, moveCarried, updateBanner, pulls, desktop, enterPC, leavePC, stepPC, toStart, setYaw(value) { yaw = value; }, rictus, updateRictus, updateBlack, updateRemotes, leader, get dying() { return dying; }, setAudio: useContext, soundContext, net, voice, remotes, pose, sendPose, state, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
       stepVR, renderer, scene, rig, camera,

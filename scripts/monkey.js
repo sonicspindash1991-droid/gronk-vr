@@ -222,6 +222,7 @@ vec4 extendArm(vec4 p, float index) {
       return { joints, thumb, curlAxis };
     });
     this.headVisible = true;
+    this.missing = new Set(); // parts of the head that are gone (corpse.js)
   }
   setColor(color) {
     for (const mesh of this.meshes) for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
@@ -231,7 +232,7 @@ vec4 extendArm(vec4 p, float index) {
   setHeadVisible(visible) {
     this.headVisible = visible;
     for (const mesh of this.meshes) {
-      if (HEAD_MESHES.includes(mesh.name)) mesh.visible = visible;
+      if (HEAD_MESHES.includes(mesh.name)) mesh.visible = visible && !this.missing.has(mesh.name);
     }
   }
   // For a piece of a corpse: which parts are still there.
@@ -266,6 +267,7 @@ vec4 extendArm(vec4 p, float index) {
     const along = new THREE.Vector3(0, 1, 0).applyQuaternion(current);
     this.setWorldQuaternion(bone, new THREE.Quaternion().setFromUnitVectors(along, direction).multiply(current));
   }
+  // pose.bodyQuat: how the body is turned when it does not simply hang from the head (undertow.js).
   // pose.pull: how far somebody is pulling it apart, see solve() in hold.js. Left out = not at all.
   setPose(pose) {
     // Restore only the canonical joints; no mesh transforms, negative scales,
@@ -276,7 +278,7 @@ vec4 extendArm(vec4 p, float index) {
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(pose.headQuat);
     const yaw = Math.atan2(-forward.x, -forward.z);
     // The body hangs under the head and tilts with it.
-    const body = new THREE.Quaternion().setFromAxisAngle(UP, yaw).slerp(pose.headQuat, BODY_FOLLOW);
+    const body = pose.bodyQuat ? pose.bodyQuat.clone() : new THREE.Quaternion().setFromAxisAngle(UP, yaw).slerp(pose.headQuat, BODY_FOLLOW);
     this.group.quaternion.copy(body).multiply(FORWARD_FIX);
     this.group.position.set(0, 0, 0);
     this.group.updateMatrixWorld(true);
@@ -356,7 +358,7 @@ vec4 extendArm(vec4 p, float index) {
       for (const joint of thumb) joint.bone.quaternion.multiply(new THREE.Quaternion().slerp(joint.fist, curl[0]));
     }
     for (const mesh of this.meshes) {
-      if (HEAD_MESHES.includes(mesh.name)) mesh.visible = this.headVisible;
+      if (HEAD_MESHES.includes(mesh.name)) mesh.visible = this.headVisible && !this.missing.has(mesh.name);
     }
     this.group.updateMatrixWorld(true);
     for (const mesh of this.meshes) if (mesh.isSkinnedMesh) mesh.skeleton.update();

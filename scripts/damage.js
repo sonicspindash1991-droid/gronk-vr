@@ -157,6 +157,8 @@ export function createDamage() {
       at.forEach((v, i) => { if (i >= WOUND.MOST) return; const w = list[i]; w ? v.set(...w.p, along(WOUND.RADIUS, w.level)) : v.set(0, 0, 0, 0); });
       into.forEach((v, i) => { if (i >= WOUND.MOST) return; const w = list[i]; w ? v.set(...w.n, along(WOUND.DEPTH, w.level)) : v.set(0, 0, 0, 0); });
     },
+    // Her teeth: the whole front of the head is gone (undertow.js). It uses the place of the neck, which a whole body does not need.
+    bite() { stump = { p: [0, 0.684, 0.142], n: [0, 0.05, -1], wide: 0.118, deep: 0.1 }; at[NECK].set(...stump.p, stump.wide); into[NECK].set(...stump.n, stump.deep); recount(); },
     // Which arms are gone: [left, right]. The wound where they were stays.
     lose(arms) { gone = [Boolean(arms[0]), Boolean(arms[1])]; shoulders(); },
     // A piece of a corpse (corpse.js): "left" and "right" halves, "body" without a head, "head", or one arm.

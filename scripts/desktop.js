@@ -244,7 +244,8 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
       return hands;
     },
     // One frame of moving. Turns the player to the computer while it is being used.
-    move(state, boxes, dt, yaw) {
+    // home: where to start again after falling out of the map.
+    move(state, boxes, dt, yaw, home) {
       if (mode === "computer") {
         const k = 1 - Math.exp(-dt * 12), SPAWN = computer.desk.spawn;
         state.pos = { x: state.pos.x + (SPAWN.x - state.pos.x) * k, y: state.pos.y + (SPAWN.y - state.pos.y) * k, z: state.pos.z + (SPAWN.z - state.pos.z) * k };
@@ -257,7 +258,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
       }
       const axis = (plus, minus) => Number(held.has(plus)) - Number(held.has(minus));
       const wish = tmp.set(axis("KeyD", "KeyA"), 0, axis("KeyS", "KeyW")).normalize().applyAxisAngle(UP, yaw);
-      const news = stepWalk(state, walk, wish, space, boxes, dt, computer.desk.spawn, smooth(clamp((pitch - LOOK_UP[0]) / (LOOK_UP[1] - LOOK_UP[0]), 0, 1)));
+      const news = stepWalk(state, walk, wish, space, boxes, dt, home, smooth(clamp((pitch - LOOK_UP[0]) / (LOOK_UP[1] - LOOK_UP[0]), 0, 1)));
       space = false;
       if (news.bounced) { bounce = 0.2; wall = news.bounced; dipSpeed -= 0.5; }
       if (news.jumped) dipSpeed += 0.35;
