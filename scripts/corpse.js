@@ -205,6 +205,16 @@ export function createCorpses({ scene, makeBody, handsOf }) {
       piece.hold = null;
       piece.place(from.pos, from.quat, from.v, V(from.v.z, 0, -from.v.x), piece.arms.map((arm) => arm?.now.clone() ?? null));
     },
+    // An explosion at p throws them about.
+    blast(p, reach = 4) {
+      for (const { pieces } of all.values()) for (const piece of pieces) {
+        const away = V().subVectors(piece.pose.headPos, p), far = away.length();
+        if (far > reach || piece.hold) continue;
+        away.setLength(7 * (1 - far / reach)).add(V(0, 3 * (1 - far / reach), 0));
+        for (const x of [...piece.points, ...piece.arms.filter(Boolean)]) x.old.addScaledVector(away, -STEP * (0.8 + Math.random() * 0.4));
+        piece.awake = true; piece.still = 0;
+      }
+    },
     // For somebody who comes in later.
     pack(id) {
       const corpse = all.get(id), round = (l) => l.map((x) => Math.round(x * 1000) / 1000);

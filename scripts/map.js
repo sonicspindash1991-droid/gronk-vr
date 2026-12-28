@@ -460,10 +460,13 @@ for (const z of [18.88, 23.12]) block([55.95, 1.7, z], [0.16, 3.4, 0.24], "black
 block([55.95, 3.37, 21], [0.16, 0.24, 4.48], "black", false);
 // The red line. North of it is the PVP zone.
 block([43, 0.007, PVP.z[1]], [26, 0.014, 0.11], "red_light", false);
-[36.4, 40.9, 45.2, 49.7].forEach((x, i) => { // nothing to spawn yet: only the look
+[36.4, 40.9, 45.2, 49.7].forEach((x, i) => { // the crates are only the look so far; the barrels can be spawned (objects.js)
   prop("stand", x, 0, 16.75, 0);
   if (i < 2) crate(x, 1.0, 16.75, i ? 0.46 : 0.42, i * 9 - 4);
-  else prop("barrel", x, 1.0, 16.75, 0, { paint: i === 2 ? "bluepaint" : "redpaint", scale: 0.5 });
+  else {
+    prop("barrel", x, 1.0, 16.75, 0, { paint: i === 2 ? "bluepaint" : "redpaint", scale: 0.5 });
+    BUTTONS.push({ id: i === 2 ? "spawn-blue" : "spawn-red", x, y: 0.74, z: 16.75 + 0.176, yaw: 0, words: "SPAWN", prompt: "to Spawn a Barrel" });
+  }
 });
 prop("sandbox_letters", 43, 4.1, SB.z[0], 0);
 glow(43, 4.1, SB.z[0] + 0.9, "#9dff3c", 2.2, 7);

@@ -427,6 +427,12 @@ export async function buildWorld(scene, monkey, rictus) {
   buildSigns(scene);
   const keys = buildKeys(scene, (g) => batches.lit(g), materials.get("keycap"));
 
+  // A barrel that can be picked up (objects.js): half as big as the ones on the map, its middle at 0, lit live like the players.
+  const barrelParts = models.get("barrel").map(({ geometry, material }) => ({ geometry: geometry.clone().scale(0.5, 0.5, 0.5).translate(0, -0.225, 0), material }));
+  const barrelShape = mergeGeometries(barrelParts.map((p) => p.geometry), true), live = new Map();
+  const liveMaterial = (name) => { if (!live.has(name)) { const { map, color } = materials.get(name); live.set(name, new THREE.MeshLambertMaterial({ map: map ?? null, color })); } return live.get(name); };
+  const makeBarrel = (kind) => { const mesh = new THREE.Mesh(barrelShape, barrelParts.map(({ material }) => liveMaterial(material === "paint" ? `${kind}paint` : material))); mesh.name = `barrel-${kind}`; return mesh; };
+
   // Gates move, so each one is its own mesh.
   const gateMeshes = GATES.map((gate) => {
     const group = new THREE.Group();
@@ -474,7 +480,7 @@ export async function buildWorld(scene, monkey, rictus) {
     sky.groundColor.lerp(wantGround.setRGB(...above.map((v, i) => tone(v * 0.45 + below[i] * 0.4))), blend);
     key.color.copy(sky.color);
   }
-  return { mirror: buildMirror(scene, materials), gateMeshes, buttonMeshes, glass, keys, sees, update };
+  return { mirror: buildMirror(scene, materials), gateMeshes, buttonMeshes, glass, keys, sees, update, makeBarrel };
 }
 
 // ---- Mirror ----
