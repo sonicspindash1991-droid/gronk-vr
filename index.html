@@ -23,6 +23,8 @@
   - How much higher and lower voices get: HIGHER and LOWER in scripts/game.js; how that works: scripts/pitch.js
   - Rictus the monster: scripts/rictus_brain.js (how he hunts; the numbers to tune are at the top), scripts/rictus.js (his
     animations and sounds), scripts/nav.js (finding his way). His model is Rictus.fbx; his sounds are made by tools/make_monster_sounds.py
+  - How a held gronk hangs, and the cheese pulls: HOLD in scripts/hold.js; corpses: scripts/corpse.js
+  - Every sound is loaded and played by scripts/sound.js; what counts as a footstep: STEP in scripts/rules.js
   - Blood splashes and puddles: scripts/blood.js; dents and wounds on a gronk that was punched: scripts/damage.js
   - Prop models: models/ (made by tools/make_models.py; the game does not need tools/)
   - Movement feel in VR and body collision: TUNING in scripts/locomotion.js
@@ -104,6 +106,7 @@
     <dt><kbd>E</kbd></dt><dd>Use the computer and buttons</dd>
     <dt>Click or <kbd>F</kbd></dt><dd>As Rictus: grab a gronk, then throw it</dd>
     <dt>Right-click or <kbd>Q</kbd></dt><dd>As Rictus: punch</dd>
+    <dt>Hold <kbd>R</kbd> or <kbd>T</kbd></dt><dd>As Rictus, holding a gronk: pull its head off, or tear it in half</dd>
     <dt><kbd>Esc</kbd></dt><dd>Let go of the mouse</dd>
   </dl>
 </div>
