@@ -23,7 +23,9 @@
   - How much higher and lower voices get: HIGHER and LOWER in scripts/game.js; how that works: scripts/pitch.js
   - Rictus the monster: scripts/rictus_brain.js (how he hunts; the numbers to tune are at the top), scripts/rictus.js (his
     animations and sounds), scripts/nav.js (finding his way). His model is Rictus.fbx; his sounds are made by tools/make_monster_sounds.py
-  - Undertow, the monster of DON'T SPLASH (only a statue for now): scripts/undertow.js. Her model is Undertow.fbx
+  - DON'T SPLASH: how long a round takes: ROUND in scripts/splash_round.js; its map and how the platforms are laid out: LEVELS in scripts/splash_map.js;
+    sinking platforms and the flood: SINK and FLOOD in scripts/splash.js; tiles, water, timer and camera screen: scripts/splash_view.js
+  - Undertow, its monster: scripts/undertow.js (BITE = her attack, second by second). Her model is Undertow.fbx; the sounds are made by tools/make_splash_sounds.py
   - How a held gronk hangs, and the cheese pulls (head, in half, arms): HOLD in scripts/hold.js; corpses: scripts/corpse.js, and picking them up: scripts/corpse_hands.js
   - Barrels you can spawn and throw: OBJECTS in scripts/objects.js; what an explosion does to players: BLAST in scripts/pvp.js; its fire and smoke: scripts/explosion.js
   - Every sound is loaded and played by scripts/sound.js; what counts as a footstep: STEP in scripts/rules.js

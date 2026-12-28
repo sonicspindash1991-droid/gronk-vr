@@ -8,7 +8,7 @@
 <!--
   "Spectate" on the home page. Fly around the map on a PC, without a headset. No gravity, no walls.
   Rictus is here too. He cannot see you, but he does hunt the gronk dummies you put down (scripts/dummies.js).
-  He never hunts in the lobby or the hall behind it: see SAFE_AREA in scripts/rictus_brain.js.
+  He never hunts in the lobby or the hall behind it: see SAFE_AREAS in scripts/rictus_brain.js.
   It shows the same map as the game (scripts/map.js), so refresh this page after changing the map.
   Like the game, it needs a web address (https:// or localhost), not a file opened straight off a disk.
 -->
@@ -45,7 +45,8 @@
   <b>C</b> force mouse unlock (press again to lock)<br>
   <b>F</b> press the door button (lower room)<br>
   <b>G</b> smash the nearest window (<b>Shift+G</b>: hard)<br>
-  <b>M</b> to the other map (SANDBOX and back)<br>
+  <b>M</b> to the next map (SANDBOX, DON'T SPLASH)<br>
+  <b>L</b> other platforms (DON'T SPLASH)<br>
   <b>Shift</b> faster &nbsp; <b>R</b> back to spawn &nbsp; <b>H</b> hide this
 </div>
 <div id="where" hidden></div>
@@ -67,6 +68,9 @@ import { createGates, createGateSounds } from "./scripts/gates.js";
 import { createGlassSounds } from "./scripts/glass.js";
 import { settings } from "./scripts/settings.js";
 import { PLACES, placeOf } from "./scripts/map.js";
+import { applyAtmosphere } from "./scripts/world.js";
+import { createPool } from "./scripts/splash_view.js";
+import { layout, partOf } from "./scripts/splash_map.js";
 import { createRictus, loadRictus, setEars } from "./scripts/rictus.js";
 import { careForSound, loadSounds, soundContext, unlockSound } from "./scripts/sound.js";
 import { createDummies } from "./scripts/dummies.js";
@@ -127,13 +131,14 @@ addEventListener("mousemove", (event) => {
 // ---- Keys ----
 const USED = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "ShiftLeft", "ShiftRight"];
 const held = new Set();
-let pushDoor = false, smashWindow = null;
+let nextLevel = true, pushDoor = false, smashWindow = null;
 void loadSounds();
 for (const type of ["pointerdown", "keydown"]) addEventListener(type, unlockSound, true); // browsers only allow sound after a click or a key
 addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.code === "KeyR") toSpawn();
-  else if (event.code === "KeyM" && !event.repeat) toSpawn(placeOf(camera.position.x) === "main" ? "sandbox" : "main");
+  else if (event.code === "KeyM" && !event.repeat) toSpawn({ main: "sandbox", sandbox: "splash", splash: "main" }[placeOf(camera.position.x)]);
+  else if (event.code === "KeyL" && !event.repeat) nextLevel = true;
   else if (event.code === "KeyF" && !event.repeat) pushDoor = true;
   else if (event.code === "KeyG" && !event.repeat) smashWindow = { strong: event.shiftKey };
   else if (event.code === "KeyC" && !event.repeat) { setFree(!free); if (!free) lock(); }
@@ -175,7 +180,9 @@ try {
   status.hidden = true;
   where.hidden = document.getElementById("tools").hidden = false;
   const DOING = { idle: "standing", walk: "walking around", notice: "noticed a gronk", run: "chasing", kill: "eating" };
-  let last = 0;
+  // DON'T SPLASH: only the map. Nobody plays here, so Undertow stays away.
+  const pool = createPool(scene);
+  let last = 0, level = 0, place = "main";
   renderer.setAnimationLoop((time) => {
     const dt = Math.min(0.1, last ? (time - last) / 1000 : 0);
     last = time;
@@ -197,6 +204,9 @@ try {
     dummies.update(dt);
     rictus.update(dt, dummies.list);
     if (soundContext()) { careForSound(); setEars(soundContext(), camera.position, camera.quaternion); }
+    if (nextLevel) { nextLevel = false; level = (level % 8) + 1; pool.setLevel(layout(level, 1 + Math.floor(Math.random() * 1e6)), level); }
+    if (placeOf(camera.position.x) !== place) applyAtmosphere(scene, place = placeOf(camera.position.x));
+    pool.show(place === "splash" ? partOf(camera.position) : null); pool.update(dt);
     update(dt, camera.position, camera.position, true);
     if (mirror.inView(camera.position, camera.quaternion)) {
       mirror.update(camera.position, camera.quaternion, camera.projectionMatrix, camera.near, camera.far);
