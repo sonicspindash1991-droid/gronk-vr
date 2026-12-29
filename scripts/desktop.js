@@ -247,7 +247,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
     // home: where to start again after falling out of the map.
     move(state, boxes, dt, yaw, home) {
       if (mode === "computer") {
-        const k = 1 - Math.exp(-dt * 12), SPAWN = computer.desk.spawn;
+        const k = 1 - Math.exp(-dt * 12), SPAWN = computer.desk.seat ?? computer.desk.spawn;
         state.pos = { x: state.pos.x + (SPAWN.x - state.pos.x) * k, y: state.pos.y + (SPAWN.y - state.pos.y) * k, z: state.pos.z + (SPAWN.z - state.pos.z) * k };
         state.vel = { x: 0, y: 0, z: 0 };
         state.grounded = true;

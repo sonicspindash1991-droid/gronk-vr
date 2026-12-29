@@ -16,26 +16,30 @@
 // - prop(...) places a model from models/, crate(...) a wooden crate, pipe(...) a pipe run.
 // - panel(...) / glow(...) are the lights. They are baked into the walls when the map loads.
 import { carve } from "./level.js";
-import { LOBBY, LOBBY_SPAWN, SPLASH_BOXES, inSplash } from "./splash_map.js";
+import { GOAL, LOBBY, LOBBY_SPAWN, SPLASH_BOXES, inSplash } from "./splash_map.js";
 
 const rad = (degrees) => (degrees * Math.PI) / 180;
 
 // The player starts at the computer, facing it.
 export const SPAWN = { x: 8.05, y: 0, z: 7.4, yaw: -Math.PI / 2 };
-// The mirror hangs in the fan art room. facing: 1 = looks south (+z), -1 = looks north.
-export const MIRROR = { x: -19.7, z: 0.05, width: 2.6, height: 2.3, facing: 1 };
+// The mirrors: one in the fan art room, one in the room at the end of DON'T SPLASH. facing: 1 = looks south (+z), -1 = looks north.
+export const MIRRORS = [{ x: -19.7, z: 0.05, width: 2.6, height: 2.3, facing: 1 }, { x: (GOAL.x[0] + GOAL.x[1]) / 2, z: GOAL.z[0] + 0.05, width: 4.6, height: 2.6, facing: 1 }];
 // Where the keys of the computer are. The desk itself is under "Den" further down.
 export const KEYBOARD = { pos: [8.93, 0.405, 7.45], yaw: -Math.PI / 2, tilt: 0.17 };
 // The middle of its screen, which faces west. PC players look at it from close by (desktop.js).
 export const SCREEN = { pos: [9.475, 0.673, 7.25], yaw: -Math.PI / 2 };
 
 // The maps. SANDBOX lies 20 m east of the main map, DON'T SPLASH (splash_map.js) 40 m east of that; nobody can walk from one to the other, the PLAY buttons take you there.
+// seat: where you sit at the computer, when that is not where you start.
+const CORNER = LOBBY.x[0] + 2.7; // the middle of the desk in the lobby of DON'T SPLASH; its south wall is as far south as the one of SANDBOX
 export const PLACES = {
   main: { spawn: SPAWN, keyboard: KEYBOARD, screen: SCREEN },
   sandbox: {
     spawn: { x: 42, y: 0, z: 27.95, yaw: Math.PI }, keyboard: { pos: [41.95, 0.405, 28.83], yaw: Math.PI, tilt: 0.17 }, screen: { pos: [42.15, 0.673, 29.375], yaw: Math.PI }
   },
-  splash: { spawn: LOBBY_SPAWN } // no computer here
+  splash: {
+    spawn: LOBBY_SPAWN, seat: { x: CORNER, y: 0, z: LOBBY.z[1] - 2.05, yaw: Math.PI }, keyboard: { pos: [CORNER - 0.05, 0.405, LOBBY.z[1] - 1.17], yaw: Math.PI, tilt: 0.17 }, screen: { pos: [CORNER + 0.15, 0.673, LOBBY.z[1] - 0.625], yaw: Math.PI }
+  }
 };
 export const placeOf = (x) => (inSplash(x) ? "splash" : x > 20 ? "sandbox" : "main");
 // SANDBOX: past the red line, players who are Rictus can attack you.
@@ -437,14 +441,18 @@ const band = (x, z, w, d) => { block([x, 0.95, z], [w, 1.9, d], "dark", false); 
 band(43, SB.z[0] + 0.03, 26, 0.06); band(43, SB.z[1] - 0.03, 26, 0.06); band(SB.x[0] + 0.03, 12, 0.06, 36);
 band(SB.x[1] - 0.03, 6.5, 0.06, 25); band(SB.x[1] - 0.03, 26.5, 0.06, 7);
 // Spawn: the computer, the way back to the main map on its left, the leaderboard on its right.
-block([42, 0.325, 29.25], [4.0, 0.07, 1.4], "desk");
-block([42, 0.145, 29.35], [3.8, 0.29, 1.2], "skirting");
-prop("computer", 42.15, 0.36, 29.5, 180, { scale: 0.7 });
-prop("keyboard", ...PLACES.sandbox.keyboard.pos, 180, { tilt: PLACES.sandbox.keyboard.tilt });
-prop("desk_lamp", 40.65, 0.36, 29.45, 155, { paint: "greypaint" });
-glow(40.9, 0.9, 29.2, LANTERN, 3.2, 6);
+// The same desk and podium stand in the lobby of DON'T SPLASH. x: the middle of the desk, wall: the z of the south wall behind it.
+function station(x, wall, { keyboard }) {
+  block([x, 0.325, wall - 0.75], [4.0, 0.07, 1.4], "desk");
+  block([x, 0.145, wall - 0.65], [3.8, 0.29, 1.2], "skirting");
+  prop("computer", x + 0.15, 0.36, wall - 0.5, 180, { scale: 0.7 });
+  prop("keyboard", ...keyboard.pos, 180, { tilt: keyboard.tilt });
+  prop("desk_lamp", x - 1.35, 0.36, wall - 0.55, 155, { paint: "greypaint" });
+  glow(x - 1.1, 0.9, wall - 0.8, LANTERN, 3.2, 6);
+  podium(x + 4.6, wall - 1.9, 180, "violet", "#7d6bff", { name: "REGULAR", statue: "#391cff", size: 2.3, float: 0.2, id: "main" }); // R2 G1 B9
+}
+station(42, SB.z[1], PLACES.sandbox);
 sign("leaderboard", "-z", 37.6, 1.75, 30, 2.5, 1.55);
-podium(46.6, 28.1, 180, "violet", "#7d6bff", { name: "REGULAR", statue: "#391cff", size: 2.3, float: 0.2, id: "main" }); // R2 G1 B9
 // A dark mat with yellow edges on the floor.
 function mat(x, z, w, d) {
   block([x, 0.006, z], [w, 0.012, d], "counter", false);
@@ -496,8 +504,8 @@ crate(48.95, 0, 7.75, 0.8, 31); crate(43.1, 0, 2.55, 0.7, -14);
 for (const [x, z, paint] of [[43.6, 11.35, "bluepaint"], [46.7, 9.3, "redpaint"], [46.55, 8.6, "bluepaint"], [45.2, 3.9, "bluepaint"], [40.5, -1.0, "redpaint"], [51.9, 12.5, "bluepaint"], [37.2, 12.6, "bluepaint"], [49.3, 3.9, "rust"], [41.2, 7.0, "yellowpaint"], [41.85, 7.25, "bluepaint"]]) barrel(x, 0, z, paint, x * 50);
 
 // ================= DON'T SPLASH =================
-// Only the way back is here; the rest is in splash_map.js.
-BUTTONS.push({ id: "main", x: (LOBBY.x[0] + LOBBY.x[1]) / 2, y: 0.74, z: LOBBY.z[1] - 0.06, yaw: Math.PI, words: "REGULAR", prompt: "to go back" });
+// Only the computer and the way back are here; the rest is in splash_map.js.
+station(CORNER, LOBBY.z[1], PLACES.splash);
 
 // ================= Collision boxes =================
 function toBox({ centre: [x, y, z], size: [sx, sy, sz], pitch = 0, kind, grating }) {
@@ -505,6 +513,7 @@ function toBox({ centre: [x, y, z], size: [sx, sy, sz], pitch = 0, kind, grating
   const ey = Math.abs(hy * c) + Math.abs(hz * s), ez = Math.abs(hy * s) + Math.abs(hz * c);
   return {
     kind, clear: Boolean(grating) || kind === "quiet", // clear = can be looked through
+    far: inSplash(x), // not part of the map Rictus walks on
     centre: { x, y, z }, half: { x: hx, y: hy, z: hz },
     min: { x: x - hx, y: y - ey, z: z - ez }, max: { x: x + hx, y: y + ey, z: z + ez },
     ...(pitch ? { cos: c, sin: s } : {})

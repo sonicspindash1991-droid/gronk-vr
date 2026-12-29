@@ -2,19 +2,19 @@
 // It stands on its own, 70 m east of SANDBOX. Everything is in metres: x = east, y = up, z = south. The crossing goes from south to north.
 // No drawing here: that is splash_view.js. The rules of a round are in splash_round.js.
 
-export const HALL = { x: [100, 128], z: [0, 60], top: 11 };         // the big hall
-export const WATER = { z: [4, 52], y: -0.42, floor: -3.4 };          // north and south edge of the water, its surface, and the bottom
+export const HALL = { x: [94, 134], z: [0, 80], top: 14 };          // the big hall
+export const WATER = { z: [5, 70], y: -0.42, floor: -3.4 };          // north and south edge of the water, its surface, and the bottom
 export const DECK = 0;                                               // height of the floor at both ends
 export const PLATFORM = { TOP: -0.12, THICK: 0.5 };                  // the platforms lie a little lower than that
-export const DOOR = { x: [112, 116], top: 3.25, z: [-0.6, 0] };      // the way into the room on the other side
-export const GOAL = { x: [109, 119], z: [-8.6, -0.6], top: 4 };      // that room
+export const DOOR = { x: [111.5, 116.5], top: 3.6, z: [-0.6, 0] };   // the way into the room on the other side
+export const GOAL = { x: [107, 121], z: [-11.6, -0.6], top: 4.6 };   // that room
 export const LOBBY = { x: [145, 155], z: [20, 30], top: 5 };
-export const PILLAR = 1.8;                                           // radius
-export const PILLARS = [[107, 43], [121, 43], [114, 34], [106, 25], [122, 25], [114, 15.5]];
+export const PILLAR = 2.2;                                           // radius
+export const PILLARS = [[103.5, 58], [124.5, 58], [108.5, 47], [102, 35.5], [126, 35.5], [119.5, 24.5], [103.5, 14], [124.5, 14]];
 
-export const LOBBY_SPAWN = { x: 150, y: 0, z: 27.6, yaw: 0 };
+export const LOBBY_SPAWN = { x: 150, y: 0, z: 26, yaw: 0 };
 // Where player number i of a round starts.
-export const startSpot = (i) => ({ x: 114 + ((i % 8) - 3.5) * 1.7, y: 0, z: 56.6, yaw: 0 });
+export const startSpot = (i) => ({ x: 114 + ((i % 8) - 3.5) * 2.4, y: 0, z: HALL.z[1] - 4, yaw: 0 });
 export const inSplash = (x) => x > 90;
 // Which part of this map is that? "lobby", "goal" (the room on the other side) or "hall".
 export const partOf = ({ x, z }) => (x > 136 ? "lobby" : z < DOOR.z[1] - 0.25 ? "goal" : "hall");
@@ -69,13 +69,15 @@ export const SPLASH_BOXES = [...STILL_BOXES, ...PLATFORM_BOXES, DOOR_BOX];
 
 // ================= Levels =================
 export const LEVELS = {
-  GAP: [1.1, 1.75],     // the water between two rows of platforms, in metres, on level 1
+  GAP: [1.7, 2.6],      // the water between two rows of platforms, in metres, on level 1
   WIDER: 0.05,          // and how much wider the widest gaps get with each level
-  REACH: 2.2,           // no jump on the way across is ever longer than this
-  DEPTH: [2.2, 4.8], WIDTH: [2.4, 5.6],
+  REACH: 3.1,           // no jump on the way across is ever longer than this
+  ASIDE: 1.4,           // the least water between two platforms next to each other
+  DEPTH: [3.4, 6.6], WIDTH: [3.6, 8],
+  QUICK: 4.7,           // from level 2 on none is deeper than this: they sink after a second, and that is how far you run in one
   SMALLER: 0.045,       // platforms shrink by this share each level...
   LEAST: 0.6,           // ...down to this
-  STAYS: [0.62, 0.06, 0.25] // from level 2 on: the share of platforms with a brown border, how much less each level, and the least
+  STAYS: [0.62, 0.06, 0.25] // from level 2 on: the share of platforms with a dark border, how much less each level, and the least
 };
 // Random numbers that are the same for everybody who starts with the same seed.
 function dice(seed) {
@@ -92,9 +94,9 @@ function attempt(level, seed) {
   let reached = [start], edge = WATER.z[1];
   while (edge - WATER.z[0] > LEVELS.REACH - 0.15) {
     const gap = between(LEVELS.GAP[0], Math.min(LEVELS.REACH - 0.15, LEVELS.GAP[1] + LEVELS.WIDER * (level - 1))), south = edge - gap;
-    let deep = between(...LEVELS.DEPTH) * small;
-    if (south - deep < WATER.z[0] + 1) deep = Math.max(1.2, south - WATER.z[0] - 1.3); // the last row stops in front of the deck
-    const row = [], fits = (p) => p.x[0] > HALL.x[0] + 0.6 && p.x[1] < HALL.x[1] - 0.6 && p.z[0] > WATER.z[0] + 0.7 && !atPillar(p) && row.every((o) => apart(o, p) > 0.9);
+    let deep = between(LEVELS.DEPTH[0] * small, Math.min(LEVELS.DEPTH[1] * small, level > 1 ? LEVELS.QUICK : Infinity));
+    if (south - deep < WATER.z[0] + 1) deep = Math.max(1.6, south - WATER.z[0] - 1.3); // the last row stops in front of the deck
+    const row = [], fits = (p) => p.x[0] > HALL.x[0] + 0.6 && p.x[1] < HALL.x[1] - 0.6 && p.z[0] > WATER.z[0] + 0.7 && !atPillar(p) && row.every((o) => apart(o, p) > LEVELS.ASIDE);
     const make = (x, w, shift = 0) => ({ x: [x - w / 2, x + w / 2], z: [south - deep + shift, south + shift] });
     const wanted = 2 + Math.floor(rand() * (level < 5 ? 2.3 : 1.7));
     for (let i = 0, tries = 0; i < wanted && tries < 60; tries++) {
@@ -112,7 +114,7 @@ function attempt(level, seed) {
   if (!reached.some((p) => apart(p, end) <= LEVELS.REACH) || all.length > MOST) return null;
   return all.map((p) => ({ ...p, stays: level < 2 || rand() < share }));
 }
-// The platforms of a level: [{ x, z, stays: does it have a brown border? }]. The same for everybody.
+// The platforms of a level: [{ x, z, stays: does it have a dark border? }]. The same for everybody.
 export function layout(level, seed) {
   for (let i = 0; i < 200; i++) { const list = attempt(level, seed + i * 7919); if (list) return list; }
   throw new Error("No way across the water");

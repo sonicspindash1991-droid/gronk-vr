@@ -28,6 +28,7 @@ import { KILL } from "./rictus_brain.js";
 import { packWounds, surface, unpackWounds, woundPlace } from "./damage.js";
 import { createDesktop } from "./desktop.js";
 import { createSplash } from "./splash.js";
+import { createCountdown } from "./splash_view.js";
 import { BITE, heldAt } from "./undertow.js";
 var SMOOTH_TURN = Math.PI / 6; // radians per second for each step of TURN SPEED
 var CURL_SPEED = 18;
@@ -78,7 +79,7 @@ async function createGame(container, options) {
   scene.add(player.group);
   const buttons = createButtons(buttonMeshes);
   // The computer at spawn: fingertips press its keys (see computer.js).
-  const applySettings = () => { mirror.glass.visible = settings.mirror; voice.apply(); };
+  const applySettings = () => { mirror.show(settings.mirror); voice.apply(); };
   const computer = createComputer(keys, {
     onColor(hex) { colorNow = hex; bodies.gronk.setColor(hex); net.setColor(hex); },
     onChange: applySettings,
@@ -373,7 +374,10 @@ async function createGame(container, options) {
     for (const id of [...swimmers.keys()]) if (!remotes.has(id)) swimmers.delete(id);
     for (const [id, remote] of remotes) { const known = swimmers.get(id) ?? {}; swimmers.set(id, Object.assign(known, { pose: remote.pose, quiet: remote.smoother.quiet, here: placeOf(remote.pose.headPos.x) === "splash" && remote.pose.headPos.x < 500 })); }
   }
-  function updateSplash(dt) {
+  const countdown = createCountdown(camera);
+  // vr: does the player wear a headset? Then the line hangs a little higher, where the lenses are still sharp.
+  function updateSplash(dt, vr = false) {
+    countdown.update(dt, dying || trip || introActive ? null : splash.left, vr ? 0.46 : Math.tan((camera.fov * Math.PI) / 360) * 1.3 * 0.82);
     if (place !== "splash") return;
     seeSwimmers();
     splash.update(dt, renderer, !dying && !trip && !introActive, front.set(0, 0, -1).applyQuaternion(pose.headQuat));
@@ -988,7 +992,7 @@ async function createGame(container, options) {
     if (!introActive) computer.update(Math.min(dt, 0.1), (inVR || demoOverride) && !dying ? readFingertips() : [null, null]);
     if (active) explosions.update(Math.min(dt, 0.1), place === "sandbox");
     if (active) corpses.update(Math.min(dt, 0.1), pose.headPos, front.set(0, 0, -1).applyQuaternion(inVR ? pose.headQuat : camera.quaternion), (x) => placeOf(x) === place, (piece, hit) => { if (place === "splash") splash.knock(hit); });
-    if (active) updateSplash(Math.min(dt, 0.1));
+    if (active) updateSplash(Math.min(dt, 0.1), inVR);
     if (active || demoOverride) updateRictus(Math.min(dt, 0.1), active && !introActive);
     else rictus.rig.group.visible = false;
     updateIntro();
@@ -1106,9 +1110,7 @@ async function createGame(container, options) {
       mic?.stream.getTracks().forEach((track) => track.stop());
       voice.close();
       renderer.setAnimationLoop(null);
-      mirror.target.dispose();
-      mirror.material.dispose();
-      mirror.glass.geometry.dispose();
+      mirror.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     }

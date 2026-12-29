@@ -4,8 +4,9 @@
 import * as THREE from "three";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
-import { BLOCKS, GATES, LEVEL, LIGHTS, MIRROR, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SIGNS, STATUES, VIEWS, WALKWAYS, placeOf } from "./map.js";
+import { BLOCKS, GATES, LEVEL, LIGHTS, MIRRORS, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SIGNS, STATUES, VIEWS, WALKWAYS, placeOf } from "./map.js";
 import { LightBaker, tone } from "./level.js";
+import { LOBBY } from "./splash_map.js";
 import { dotTexture, labelTexture, picture } from "./signs.js";
 import { buildKeys, screenTexture } from "./computer.js";
 import { buildGlass } from "./glass.js";
@@ -16,7 +17,7 @@ import { FUR, RICTUS_SIZE } from "./rictus.js";
 import { retry } from "./retry.js";
 import assets from "./assets.js";
 
-export const MIST = { color: "#a5d0f2", near: 9, far: 58 }; // the damp air of the pool
+export const MIST = { color: "#a5d0f2", near: 12, far: 108 }; // the damp air of the pool: thin enough to see the warm light at the other end
 export const SKY = "#0d0f14"; // the dark beyond the walls
 export function applyAtmosphere(scene, place = "main") {
   if (place === "splash") { scene.background = new THREE.Color(MIST.color); scene.fog = new THREE.Fog(MIST.color, MIST.near, MIST.far); return; }
@@ -394,6 +395,7 @@ export async function buildWorld(scene, monkey, rictus) {
   const [models, gronk, monster, undertow] = await Promise.all([loadModels(), monkey, rictus, loadUndertow(), ready]);
 
   const baker = new LightBaker(ROOMS, LIGHTS);
+  baker.rooms.push({ box: [LOBBY.x, [0, LOBBY.top], LOBBY.z], ambient: [0.36, 0.42, 0.46] }); // for the desk and the podium in there; its tiles have their own light
   for (const { x, zHigh, yHigh, zLow, yLow } of RAMPS)
     baker.fill([x, [yLow - 0.5, yHigh], [Math.min(zHigh, zLow), Math.max(zHigh, zLow)]], 1, false, (px, py, pz) => py < yHigh + ((yLow - yHigh) * (pz - zHigh)) / (zLow - zHigh) - 0.05);
   for (const { centre, size, grating } of SHADERS) {
@@ -489,21 +491,19 @@ export async function buildWorld(scene, monkey, rictus) {
     sky.groundColor.lerp(wantGround.setRGB(...above.map((v, i) => tone(v * 0.45 + below[i] * 0.4))), blend);
     key.color.copy(sky.color);
   }
-  return { undertow, mirror: buildMirror(scene, materials), gateMeshes, buttonMeshes, glass, keys, sees, update, makeBarrel };
+  return { undertow, mirror: buildMirrors(scene, materials), gateMeshes, buttonMeshes, glass, keys, sees, update, makeBarrel };
 }
 
-// ---- Mirror ----
+// ---- Mirrors ----
 // A real planar reflection: a virtual camera behind the glass draws the actual room and monkey,
-// so left/right and every movement line up like a real mirror. MIRROR.facing says which way it looks.
-function buildMirror(scene, materials) {
-  const group = new THREE.Group();
-  group.position.set(MIRROR.x, 0.06, MIRROR.z);
+// so left/right and every movement line up like a real mirror. They share one picture: nobody can see two of them at once.
+function buildMirrors(scene, materials) {
   const target = new THREE.WebGLRenderTarget(1024, 1024, { samples: 4 });
   target.texture.colorSpace = THREE.SRGBColorSpace;
   const textureMatrix = new THREE.Matrix4();
   const material = new THREE.ShaderMaterial({
     name: "gronk-mirror",
-    uniforms: { tDiffuse: { value: target.texture }, textureMatrix: { value: textureMatrix }, tint: { value: new THREE.Color("#e4edf5") }, live: { value: 0 } },
+    uniforms: { tDiffuse: { value: target.texture }, textureMatrix: { value: textureMatrix }, tint: { value: new THREE.Color("#e4edf5") }, live: { value: 0 }, idle: { value: new THREE.Color() } },
     vertexShader: `
       uniform mat4 textureMatrix;
       varying vec4 vUv;
@@ -514,49 +514,61 @@ function buildMirror(scene, materials) {
     fragmentShader: `
       uniform sampler2D tDiffuse;
       uniform vec3 tint;
-      uniform float live; // 0 = too far away to be worth drawing: plain grey glass
+      uniform float live; // 0 = too far away to be worth drawing: plain glass
+      uniform vec3 idle;
       varying vec4 vUv;
       void main() {
         vec4 base = texture2DProj(tDiffuse, vUv);
-        gl_FragColor = vec4(mix(vec3(0.13, 0.12, 0.105), base.rgb * tint, live), 1.0);
+        gl_FragColor = vec4(mix(idle, base.rgb * tint, live), 1.0);
         #include <colorspace_fragment>
       }`
   });
-  const glass = new THREE.Mesh(new THREE.PlaneGeometry(MIRROR.width, MIRROR.height), material);
-  glass.name = "mirror-glass";
-  glass.rotation.y = MIRROR.facing > 0 ? 0 : Math.PI;
-  glass.position.set(0, MIRROR.height / 2, 0);
-  group.add(glass);
   const frame = new THREE.MeshBasicMaterial({ map: materials.get("dark").map, color: "#3b342b" });
-  const bar = (w, h, x, y) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.09), frame);
-    mesh.position.set(x, y, 0);
-    group.add(mesh);
-  };
-  bar(MIRROR.width + 0.18, 0.09, 0, MIRROR.height + 0.04); bar(MIRROR.width + 0.18, 0.09, 0, -0.01);
-  for (const s of [-1, 1]) bar(0.09, MIRROR.height + 0.1, s * (MIRROR.width / 2 + 0.045), MIRROR.height / 2);
-  scene.add(group);
-  group.updateMatrixWorld(true);
+  const hung = MIRRORS.map((spot) => {
+    const { x, z, width, height, facing } = spot, group = new THREE.Group(), glass = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
+    group.position.set(x, 0.06, z);
+    glass.name = "mirror-glass";
+    glass.rotation.y = facing > 0 ? 0 : Math.PI;
+    glass.position.set(0, height / 2, 0);
+    group.add(glass);
+    const bar = (w, h, bx, by) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.09), frame);
+      mesh.position.set(bx, by, 0);
+      group.add(mesh);
+    };
+    bar(width + 0.18, 0.09, 0, height + 0.04); bar(width + 0.18, 0.09, 0, -0.01);
+    for (const s of [-1, 1]) bar(0.09, height + 0.1, s * (width / 2 + 0.045), height / 2);
+    scene.add(group);
+    group.updateMatrixWorld(true);
+    return { ...spot, group, glass, normal: new THREE.Vector3(0, 0, facing), point: new THREE.Vector3(0, 0, z) };
+  });
+  let now = hung[0]; // the one the player is closest to
+  const DULL = new THREE.Color(0.13, 0.12, 0.105), WARM = new THREE.Color("#d2a466"), DAMP = new THREE.Color(MIST.color);
 
   const camera = new THREE.PerspectiveCamera();
-  const normal = new THREE.Vector3(0, 0, MIRROR.facing), pointOnGlass = new THREE.Vector3(0, 0, MIRROR.z);
   const plane = new THREE.Plane(), clipPlane = new THREE.Vector4(), clipQ = new THREE.Vector4();
   const lookForward = new THREE.Vector3(), lookUp = new THREE.Vector3(), toGlass = new THREE.Vector3();
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
   return {
-    target, camera, group, glass, material,
+    target, camera,
+    // on: with a picture in it, or only the frame.
+    show(on) { for (const { glass } of hung) glass.visible = on; },
+    dispose() { target.dispose(); material.dispose(); for (const { glass } of hung) glass.geometry.dispose(); },
     // Only worth drawing when the viewer is in front of the glass, near it, and roughly facing it.
     inView(viewPos, viewQuat) {
-      toGlass.set(MIRROR.x - viewPos.x, MIRROR.height / 2 - viewPos.y, MIRROR.z - viewPos.z);
-      const distance = toGlass.length(), inFront = -toGlass.z * MIRROR.facing > 0.02;
+      for (const m of hung) if (Math.abs(m.x - viewPos.x) < Math.abs(now.x - viewPos.x)) now = m;
+      toGlass.set(now.x - viewPos.x, now.height / 2 - viewPos.y, now.z - viewPos.z);
+      const distance = toGlass.length(), inFront = -toGlass.z * now.facing > 0.02;
       const seen = inFront && distance < 14 && (distance < 2.5 || lookForward.set(0, 0, -1).applyQuaternion(viewQuat).dot(toGlass) / distance > 0.2);
       material.uniforms.live.value = seen ? 1 : 0;
+      if (placeOf(now.x) === "splash") material.uniforms.idle.value.copy(WARM).lerp(DAMP, Math.min(1, Math.max(0, (distance - MIST.near) / (MIST.far - MIST.near)))); // seen from far across the water
+      else material.uniforms.idle.value.copy(DULL);
       return seen;
     },
     // viewPos / viewQuat: the viewer's eye in world space; projectionMatrix: the main camera's projection.
     update(viewPos, viewQuat, projectionMatrix, near, far) {
-      camera.position.set(viewPos.x, viewPos.y, 2 * MIRROR.z - viewPos.z);
+      camera.position.set(viewPos.x, viewPos.y, 2 * now.z - viewPos.z);
       lookForward.set(0, 0, -1).applyQuaternion(viewQuat);
       lookForward.z = -lookForward.z;
       lookUp.set(0, 1, 0).applyQuaternion(viewQuat);
@@ -572,9 +584,9 @@ function buildMirror(scene, materials) {
       camera.projectionMatrix.elements[12] *= -1;
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       // Maps each point of the glass to its place in the reflected picture.
-      textureMatrix.copy(bias).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse).multiply(glass.matrixWorld);
+      textureMatrix.copy(bias).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse).multiply(now.glass.matrixWorld);
       // Cut off everything behind the glass, so the wall never blocks the reflected view.
-      plane.setFromNormalAndCoplanarPoint(normal, pointOnGlass).applyMatrix4(camera.matrixWorldInverse);
+      plane.setFromNormalAndCoplanarPoint(now.normal, now.point).applyMatrix4(camera.matrixWorldInverse);
       clipPlane.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
       const e = camera.projectionMatrix.elements;
       clipQ.x = (Math.sign(clipPlane.x) + e[8]) / e[0];
@@ -592,13 +604,13 @@ function buildMirror(scene, materials) {
     render(renderer, sceneToRender) {
       const oldTarget = renderer.getRenderTarget(), xrEnabled = renderer.xr.enabled;
       renderer.xr.enabled = false;
-      group.visible = false;
+      now.group.visible = false;
       renderer.setRenderTarget(target);
       renderer.state.buffers.depth.setMask(true);
       renderer.render(sceneToRender, camera);
       renderer.setRenderTarget(oldTarget);
       renderer.xr.enabled = xrEnabled;
-      group.visible = true;
+      now.group.visible = true;
     }
   };
 }

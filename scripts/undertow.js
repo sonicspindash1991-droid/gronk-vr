@@ -21,7 +21,7 @@ export const BITE = {
   GONE: 3.3      // she is under water again
 };
 export const SWIM = { SPEED: 24, SHORTEST: 0.55, LONGEST: 1.7, DEEP: 1.0, LURK: 2.1 }; // metres per second; seconds an approach takes; how deep her eyes are; speed while nobody is in the water
-export const THROW_SPEED = 11.5;
+const THROW_SPEED = [11.5, 20];         // how fast she throws: a wall far away needs more
 const APART = 1.02;                    // from her middle to where the gronk fell in
 
 // Returns her model, or null when it could not be loaded: the game can do without it.
@@ -64,7 +64,7 @@ export function heldAt(attack, t, out = { pos: V(), quat: new THREE.Quaternion()
   return out;
 }
 // How fast it flies when she lets go. far: metres to the wall.
-export function throwOf({ out }, far) { return { x: out.x * THROW_SPEED, y: Math.min(6.5, 5.9 * (far / THROW_SPEED) + 0.9), z: out.z * THROW_SPEED }; }
+export function throwOf({ out }, far) { const speed = Math.min(THROW_SPEED[1], Math.max(THROW_SPEED[0], far / 1.05)); return { x: out.x * speed, y: Math.min(9, 5.9 * (far / speed) + 0.9 + 0.22 * Math.max(0, far - 12)), z: out.z * speed }; }
 
 // ================= Her body =================
 export class Undertow {

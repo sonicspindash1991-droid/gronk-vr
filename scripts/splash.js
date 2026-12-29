@@ -3,7 +3,7 @@
 // Messages: "round" (see pack() in splash_round.js), "round?" {} (somebody new asks how things are), "sink" { k: which level, i: platform }, "under" { x, z, y, f: where she was, o: which way she throws, a: seconds until she is there, d: metres to the wall }.
 import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
-import { BITE, SWIM, THROW_SPEED, Undertow, heldAt, throwOf } from "./undertow.js";
+import { BITE, SWIM, Undertow, heldAt, throwOf } from "./undertow.js";
 import { DECK, HALL, PLATFORM, PLATFORM_BOXES, WATER, layout, partOf, placePlatform, setRise, startSpot, waterAt, waterLevel } from "./splash_map.js";
 import { clockWords, createRound } from "./splash_round.js";
 import { createPool } from "./splash_view.js";
@@ -14,7 +14,7 @@ export const FLOOD = { RISE: 1.25, TIME: 2.6, LATE: 3.6 };       // time is over
 const TOUCH = 0.06;        // a body this deep in the water has fallen in
 const BODY = 0.56;         // from the eyes to the bottom of a gronk
 const MOST = 5;            // attacks at once
-const LANES = [[103.4, 48], [110.6, 47], [117.4, 48], [124.8, 46], [124.9, 30], [118, 24], [124.6, 14], [118, 8], [110, 8], [103.4, 14], [110, 24], [103.2, 32]]; // where Undertow swims while nobody is in the water, clear of the pillars
+const LANES = [[98, 64], [109, 65], [119, 65], [130.5, 62], [131, 47], [119.5, 41], [119.5, 31], [130, 26], [131, 12], [122, 8.5], [110, 9], [109.5, 17], [98, 21], [97, 40], [107.5, 40.5], [98, 50]]; // where Undertow swims while nobody is in the water, clear of the pillars
 
 // me: { id, head: where my eyes are, state, part(): am I on this map and free?, warp(spot or null): take me there, true when it works, caught(attack), send(name, data), order(): ids, longest in the room first, lost(): arms I lost }.
 // others: id -> { pose, quiet, here: on this map? }. bitten(id, attack, pose): somebody lost their face; returns their corpse or null. say(words, color). sound(name, at, how).
@@ -26,7 +26,7 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
   };
   const blood = createBlood(scene, { hit: nav.hit, floor: ground }, 3);
   const actors = [];                       // Undertow herself, and more of her when several players are in the water
-  let here = false, synced = false, since = 0, told = 0, built = "", level = [], mine = "", stray = 0, clock = 0, wake = 0, rise = 0, shut = 0, lastPhase = "idle", handAge = [1, 1], handWas = [1, 1], seen = null;
+  let here = false, synced = false, left = null, since = 0, told = 0, built = "", level = [], mine = "", stray = 0, clock = 0, wake = 0, rise = 0, shut = 0, lastPhase = "idle", handAge = [1, 1], handWas = [1, 1], seen = null;
   const sinking = new Map();               // platform -> seconds since it was touched
   const attacks = new Map();               // player id -> attack
   const course = new THREE.CatmullRomCurve3(LANES.map(([x, z]) => V(x, 0, z)), true), length = course.getLength(), spot = V(), way = V();
@@ -92,9 +92,10 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
     if (far < 2.5) { const k = 2.5 / (far || 1); from = far ? { x: at.x + (from.x - at.x) * k, z: at.z + (from.z - at.z) * k } : { x: at.x, z: at.z - 2.5 }; far = 2.5; }
     // Which wall does she throw it at? The nearest one with nothing in the way.
     let out = { x: at.x > 114 ? 1 : -1, z: 0 }, wall = Infinity;
+    const open = (end) => [-0.75, 0, 0.75].every((aside) => !nav.hit({ x: at.x, y: y + 1.5, z: at.z + aside }, { ...end, z: end.z + aside }, MAP_BOXES)); // wide enough for a whole body
     for (const s of [-1, 1]) for (const turn of [0, 0.4, -0.4, 0.8, -0.8]) {
       const dir = { x: s * Math.cos(turn), z: Math.sin(turn) }, whole = (s > 0 ? HALL.x[1] - at.x : at.x - HALL.x[0]) / Math.cos(turn), end = { x: at.x + dir.x * whole * 0.97, y: y + 1.7, z: at.z + dir.z * whole * 0.97 };
-      if (whole >= wall || whole < 1.8 || end.z < 1 || end.z > HALL.z[1] - 1 || nav.hit({ x: at.x, y: y + 1.5, z: at.z }, end, MAP_BOXES)) continue;
+      if (whole >= wall || whole < 1.8 || end.z < 1 || end.z > HALL.z[1] - 1 || !open(end)) continue;
       out = dir; wall = whole;
     }
     const data = { x: at.x, z: at.z, y, f: [from.x, from.z], o: [out.x, out.z], a: Math.min(SWIM.LONGEST, Math.max(SWIM.SHORTEST, far / SWIM.SPEED)), d: Number.isFinite(wall) ? wall : 10 };
@@ -174,6 +175,8 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
       state.vel = { x: 0, y: 0, z: 0 }; state.grounded = false; state.history = [];
       return true;
     },
+    // For the line at the bottom of my view: { words, hurry }, or null while I am not crossing.
+    get left() { return here && !attacks.has(me.id) ? left : null; },
     get swimming() { return here && attacks.has(me.id); },
     receive(name, data, from) {
       if (!here) return;
@@ -219,6 +222,7 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
       if (now.phase === "count" || now.phase === "idle") view.clock(clockWords(now.left), "NEXT ROUND", now.phase === "count" && now.left <= 5);
       else if (now.phase === "clear") view.clock(clockWords(now.left), "NEXT LEVEL");
       else view.clock(clockWords(flood ? 0 : now.left), flood ? "TIME'S UP" : `LEVEL ${now.level}`, flood || now.left <= 15);
+      left = plays && part !== "lobby" && now.phase !== "clear" ? { words: `${clockWords(flood ? 0 : now.left)} LEFT`, hurry: flood || now.left <= 15 } : null;
       const focus = furthest();
       if (part === "lobby" && look.z < 0.35) view.film(renderer, dt, round.running() || attacks.size ? focus : null);
     },
@@ -228,7 +232,6 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
       sound("basic_kill_1.wav", at, { loud: 0.7, pitch: 0.85 });
       blood.wall({ x: at.x + n.x * 0.15, y: at.y, z: at.z + n.z * 0.15 }, n);
       blood.splash({ x: at.x + n.x * 0.2, y: at.y, z: at.z + n.z * 0.2 }, ground(at.x + n.x * 0.3, at.y, at.z + n.z * 0.3), 0.5);
-    },
-    THROW_SPEED
+    }
   };
 }

@@ -5,7 +5,7 @@ import { MIST } from "./world.js";
 import { DECK, DOOR, GOAL, HALL, LOBBY, PILLAR, PILLARS, PLATFORM, WATER, waterLevel } from "./splash_map.js";
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const COLORS = { wall: "#a7c4dc", band: "#56697a", ceiling: "#bcd6e8", deck: "#b7bdae", edge: "#5d6a70", mint: "#7bcdb5", mintside: "#8fdcc4", brown: "#8a5a34", bottom: "#4b86c4", lobby: "#b4d2e2", lobbyfloor: "#c3c8ba", goal: "#eebd72", goalfloor: "#d9a968", pillar: "#9db8d0" };
+const COLORS = { wall: "#a7c4dc", band: "#56697a", ceiling: "#bcd6e8", deck: "#b7bdae", edge: "#5d6a70", mint: "#7bcdb5", mintside: "#8fdcc4", border: "#24282c", bottom: "#4b86c4", lobby: "#b4d2e2", lobbyfloor: "#c3c8ba", goal: "#eebd72", goalfloor: "#d9a968", pillar: "#9db8d0" };
 const BIG = 0.6, SMALL = 0.3; // size of a tile on the floor and on the walls, in metres
 const SCREEN = { w: 4.9, h: 2.62, y: 1.72 }, CLOCK = { w: 2.9, h: 1.3, y: 4.0 }; // on the north wall of the lobby
 const FPS = 15;               // pictures per second on the camera screen
@@ -138,7 +138,7 @@ export function createPool(scene) {
   const time = { value: 0 };
 
   // ---- The hall ----
-  const [hx, hz] = [HALL.x, HALL.z], wallLight = (p) => (0.72 + 0.4 * Math.min(1, Math.max(0, p.y) / 8)) * near(Math.min(p.x - hx[0], hx[1] - p.x) + Math.min(p.z - hz[0], hz[1] - p.z), 2.2, 0.16) * near(HALL.top - p.y, 1.5, 0.1);
+  const [hx, hz] = [HALL.x, HALL.z], wallLight = (p) => (0.72 + 0.4 * Math.min(1, Math.max(0, p.y) / 10)) * near(Math.min(p.x - hx[0], hx[1] - p.x) + Math.min(p.z - hz[0], hz[1] - p.z), 2.2, 0.16) * near(HALL.top - p.y, 1.5, 0.1);
   const h = new Tiles(), BAND = 0.95;
   h.room({ x: hx, z: hz, top: HALL.top }, BAND, SMALL, COLORS.wall, COLORS.ceiling, wallLight, "n");
   h.room({ x: hx, z: hz, top: BAND }, WATER.floor, SMALL, COLORS.band, COLORS.band, (p) => (p.y < -0.3 ? 0.75 : 1), "nsc"); // a dark band along the water
@@ -148,10 +148,10 @@ export function createPool(scene) {
   for (const z of [[WATER.z[1], hz[1]], [hz[0], WATER.z[0]]]) h.quad(V(hx[0], DECK, z[1]), V(hx[1] - hx[0]), V(0, 0, z[0] - z[1]), BIG, COLORS.deck, (p) => near(Math.min(p.x - hx[0], hx[1] - p.x, Math.abs(p.z - (z[0] ? hz[1] : hz[0]))), 1.4, 0.2));
   h.box(hx, [WATER.floor, DECK + 0.005], [WATER.z[1], WATER.z[1] + 0.14], BIG, COLORS.edge, undefined, "tn"); h.box(hx, [WATER.floor, DECK + 0.005], [WATER.z[0] - 0.14, WATER.z[0]], BIG, COLORS.edge, undefined, "ts");
   h.quad(V(hx[0], WATER.floor, WATER.z[1]), V(hx[1] - hx[0]), V(0, 0, WATER.z[0] - WATER.z[1]), BIG, COLORS.bottom, undefined, 8);
-  for (const [x, z] of PILLARS) { h.pillar(x, z, PILLAR, BAND, HALL.top, COLORS.pillar, (p) => 0.8 + 0.34 * Math.min(1, p.y / 8)); h.pillar(x, z, PILLAR, WATER.floor, BAND, COLORS.band, (p) => (p.y < -0.3 ? 0.7 : 1)); }
+  for (const [x, z] of PILLARS) { h.pillar(x, z, PILLAR, BAND, HALL.top, COLORS.pillar, (p) => 0.8 + 0.34 * Math.min(1, p.y / 10)); h.pillar(x, z, PILLAR, WATER.floor, BAND, COLORS.band, (p) => (p.y < -0.3 ? 0.7 : 1)); }
   hall.add(h.mesh(tiles, "splash-hall"));
   const lamps = [];
-  for (let z = 5; z < 60; z += 7) for (const x of [103.5, 110.5, 117.5, 124.5]) lamps.push([x, HALL.top - 0.02, z, 1.5, 0.8]);
+  for (let z = 5; z < HALL.z[1]; z += 7.8) for (const x of [98, 106, 114, 122, 130]) lamps.push([x, HALL.top - 0.02, z, 1.9, 1]);
   const lampMesh = (list, name) => { const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2), glowing, list.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(); list.forEach(([x, y, z, w, d], i) => mesh.setMatrixAt(i, m.compose(V(x, y, z), q, V(w, 1, d)))); mesh.frustumCulled = false; mesh.name = name; return mesh; };
   hall.add(lampMesh(lamps, "splash-lamps"));
 
@@ -162,7 +162,7 @@ export function createPool(scene) {
   for (const [a, b, lo] of [[GOAL.x[0], dx[0], 0], [dx[1], GOAL.x[1], 0], [dx[0], dx[1], dt]]) g.quad(V(b, lo, GOAL.z[1]), V(a - b), V(0, GOAL.top - lo), SMALL, COLORS.goal, warm);
   g.quad(V(dx[0], 0, 0), V(dx[1] - dx[0]), V(0, 0, DOOR.z[0]), BIG, COLORS.goalfloor); g.quad(V(dx[0], dt, DOOR.z[0]), V(dx[1] - dx[0]), V(0, 0, -DOOR.z[0]), SMALL, COLORS.goal);
   g.quad(V(dx[0], 0, 0), V(0, 0, DOOR.z[0]), V(0, dt), SMALL, COLORS.goal); g.quad(V(dx[1], 0, DOOR.z[0]), V(0, 0, -DOOR.z[0]), V(0, dt), SMALL, COLORS.goal);
-  goal.add(g.mesh(tiles, "splash-goal"), lampMesh([[112, GOAL.top - 0.02, -4.4, 1.5, 0.8], [116, GOAL.top - 0.02, -4.4, 1.5, 0.8]], "splash-goal-lamps"));
+  goal.add(g.mesh(tiles, "splash-goal"), lampMesh([-3.6, -8.6].flatMap((z) => [110.5, 117.5].map((x) => [x, GOAL.top - 0.02, z, 1.5, 0.8])), "splash-goal-lamps"));
   const shut = new Tiles().box(dx, [0, dt], [DOOR.z[0] + 0.1, DOOR.z[1] - 0.1], SMALL, COLORS.edge, undefined, "ns").mesh(tiles, "splash-door");
   shut.visible = false; goal.add(shut);
 
@@ -172,18 +172,13 @@ export function createPool(scene) {
   for (const [o, u] of [[V(lx[0], 0, lz[0]), V(10)], [V(lx[1], 0, lz[1]), V(-10)], [V(lx[0], 0, lz[1]), V(0, 0, -10)], [V(lx[1], 0, lz[0]), V(0, 0, 10)]]) l.quad(o, u, V(0, BAND), SMALL, COLORS.band);
   l.quad(V(lx[0], 0, lz[1]), V(10), V(0, 0, -10), BIG, COLORS.lobbyfloor, (p) => near(Math.min(p.x - lx[0], lx[1] - p.x, p.z - lz[0], lz[1] - p.z), 1.4, 0.24), 1);
   lobby.add(l.mesh(tiles, "splash-lobby"), lampMesh([-2.5, 2.5].flatMap((a) => [-2.5, 2.5].map((b) => [150 + a, LOBBY.top - 0.02, 25 + b, 1.5, 0.8])), "splash-lobby-lamps"));
-  const slab = (parent, w, height, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, height, d), black); m.position.set(x, y, z); parent.add(m); return m; };
-  slab(lobby, 0.36, 0.24, 0.05, 150, 0.74, lz[1] - 0.025); // behind the button
+  const slab = (w, height, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, height, d), black); m.position.set(x, y, z); lobby.add(m); };
 
-  // ---- The timer: M:SS, with a small line above it ----
+  // ---- The timer in the lobby: M:SS, with a small line above it ----
   const face = document.createElement("canvas"), pen = face.getContext("2d"); face.width = 512; face.height = 230;
   const clockMap = new THREE.CanvasTexture(face); clockMap.colorSpace = THREE.SRGBColorSpace; clockMap.anisotropy = 4;
-  const clockSkin = new THREE.MeshBasicMaterial({ map: clockMap, fog: false });
-  const sign = (parent, w, height, x, y, z, turn = 0) => { slab(parent, turn ? w + 0.16 : w + 0.16, height + 0.16, 0.08, x, y, z).rotation.y = turn; const m = new THREE.Mesh(new THREE.PlaneGeometry(w, height), clockSkin); m.position.set(x + Math.sin(turn) * 0.05, y, z + Math.cos(turn) * 0.05); m.rotation.y = turn; parent.add(m); };
-  sign(lobby, CLOCK.w, CLOCK.h, 150, CLOCK.y, lz[0] + 0.04);
-  sign(hall, 5.4, 2.43, 114, 5.3, 0.04); // over the door, big enough to read from the other end
-  for (const i of [0, 1, 2, 5]) sign(hall, 1.9, 0.855, PILLARS[i][0], 3.6, PILLARS[i][1] + PILLAR + 0.03); // and on the pillars you walk towards
-  sign(goal, 2.2, 0.99, 114, 3.0, GOAL.z[0] + 0.04);
+  const timer = new THREE.Mesh(new THREE.PlaneGeometry(CLOCK.w, CLOCK.h), new THREE.MeshBasicMaterial({ map: clockMap, fog: false }));
+  slab(CLOCK.w + 0.16, CLOCK.h + 0.16, 0.08, 150, CLOCK.y, lz[0] + 0.04); timer.position.set(150, CLOCK.y, lz[0] + 0.09); lobby.add(timer);
   let shown = "";
   function clock(words, line, hurry = false) {
     const key = words + line + hurry;
@@ -199,13 +194,13 @@ export function createPool(scene) {
   clock("0:15", "NEXT ROUND");
 
   // ---- The camera screen ----
-  const target = new THREE.WebGLRenderTarget(768, 410, { samples: 2 }), eye = new THREE.PerspectiveCamera(58, SCREEN.w / SCREEN.h, 0.1, 90), eyeAt = V(), eyeLook = V();
+  const target = new THREE.WebGLRenderTarget(768, 410, { samples: 2 }), eye = new THREE.PerspectiveCamera(58, SCREEN.w / SCREEN.h, 0.1, 110), eyeAt = V(), eyeLook = V();
   target.texture.colorSpace = THREE.SRGBColorSpace;
   const off = document.createElement("canvas"); off.width = 384; off.height = 205;
   { const c = off.getContext("2d"); c.fillStyle = "#0a1116"; c.fillRect(0, 0, 384, 205); for (let y = 0; y < 205; y += 3) { c.fillStyle = `rgba(150,200,225,${0.03 + Math.random() * 0.05})`; c.fillRect(0, y, 384, 1); } c.textAlign = "center"; c.fillStyle = "#8fc9e8"; c.font = "bold 30px 'Courier New', monospace"; c.fillText("CAMERA", 192, 92); c.font = "bold 17px 'Courier New', monospace"; c.fillStyle = "#5f8aa3"; c.fillText("NOBODY IS OUT THERE", 192, 124); }
   const offMap = new THREE.CanvasTexture(off); offMap.colorSpace = THREE.SRGBColorSpace;
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN.w, SCREEN.h), new THREE.MeshBasicMaterial({ map: offMap, fog: false }));
-  slab(lobby, SCREEN.w + 0.2, SCREEN.h + 0.2, 0.1, 150, SCREEN.y, lz[0] + 0.05); screen.position.set(150, SCREEN.y, lz[0] + 0.115); lobby.add(screen);
+  slab(SCREEN.w + 0.2, SCREEN.h + 0.2, 0.1, 150, SCREEN.y, lz[0] + 0.05); screen.position.set(150, SCREEN.y, lz[0] + 0.115); lobby.add(screen);
   let rest = 0, following = "";
   // focus: whom to show, { id, at }, or null. Call it once a frame while somebody is in the lobby.
   function film(renderer, dt, focus) {
@@ -229,18 +224,18 @@ export function createPool(scene) {
   surface.position.set((hx[0] + hx[1]) / 2, 0, (hz[0] + hz[1]) / 2); surface.renderOrder = 1; surface.name = "splash-water";
   wet.add(surface);
   const foam = (points, wide, parent = wet) => { const m = new THREE.Mesh(foamRing(points, wide), foamSkin); m.position.y = 0.012; m.renderOrder = 2; m.name = "splash-foam"; parent.add(m); return m; };
-  for (const [x, z] of PILLARS) foam(circle(x, z, PILLAR), 0.75);
+  for (const [x, z] of PILLARS) foam(circle(x, z, PILLAR), 0.85);
   hall.add(wet);
 
   // ---- Platforms: everything that stays is one mesh, each one that sinks has its own ----
   const boards = new THREE.Group(); hall.add(boards);
   let pieces = [];
   function drawPlatform(t, { x, z, stays }, border, dy = 0) {
-    const y = [PLATFORM.TOP - PLATFORM.THICK + dy, PLATFORM.TOP + dy], W = 0.26, top = (p) => 0.93 + 0.1 * near(Math.min(p.x - x[0], x[1] - p.x, p.z - z[0], z[1] - p.z), 0.8, 0.5);
+    const y = [PLATFORM.TOP - PLATFORM.THICK + dy, PLATFORM.TOP + dy], W = 0.34, top = (p) => 0.93 + 0.1 * near(Math.min(p.x - x[0], x[1] - p.x, p.z - z[0], z[1] - p.z), 0.8, 0.5);
     t.box(x, y, z, BIG, COLORS.mintside, (p) => (p.y > y[0] + 0.1 ? 1 : 0.6), "nsew"); t.quad(V(x[0], y[1], z[1]), V(x[1] - x[0]), V(0, 0, z[0] - z[1]), BIG, COLORS.mint, top, 1);
     if (!border || !stays) return;
-    for (const [a, b] of [[x, [z[0], z[0] + W]], [x, [z[1] - W, z[1]]], [[x[0], x[0] + W], [z[0] + W, z[1] - W]], [[x[1] - W, x[1]], [z[0] + W, z[1] - W]]]) t.box(a, [y[1] - 0.2, y[1] + 0.022], b, SMALL, COLORS.brown);
-    for (const [a, b] of [[[x[0] - 0.02, x[1] + 0.02], [z[0] - 0.02, z[0]]], [[x[0] - 0.02, x[1] + 0.02], [z[1], z[1] + 0.02]], [[x[0] - 0.02, x[0]], z], [[x[1], x[1] + 0.02], z]]) t.box(a, [y[1] - 0.2, y[1] + 0.022], b, SMALL, COLORS.brown);
+    for (const [a, b] of [[x, [z[0], z[0] + W]], [x, [z[1] - W, z[1]]], [[x[0], x[0] + W], [z[0] + W, z[1] - W]], [[x[1] - W, x[1]], [z[0] + W, z[1] - W]]]) t.box(a, [y[1] - 0.2, y[1] + 0.022], b, SMALL, COLORS.border);
+    for (const [a, b] of [[[x[0] - 0.02, x[1] + 0.02], [z[0] - 0.02, z[0]]], [[x[0] - 0.02, x[1] + 0.02], [z[1], z[1] + 0.02]], [[x[0] - 0.02, x[0]], z], [[x[1], x[1] + 0.02], z]]) t.box(a, [y[1] - 0.2, y[1] + 0.022], b, SMALL, COLORS.border);
   }
   function setLevel(list, level) {
     for (const m of [...boards.children]) { m.traverse((o) => o.geometry?.dispose()); boards.remove(m); }
@@ -305,5 +300,36 @@ export function createPool(scene) {
     show(part, all = false) { group.visible = Boolean(part) || all; lobby.visible = part === "lobby" || all; hall.visible = goal.visible = part !== "lobby" || all; },
     // k: 0 = open, 1 = shut.
     door(k) { shut.visible = k > 0; shut.position.y = dt * (1 - k); }
+  };
+}
+
+// ================= How much time is left, at the bottom of the player's own view =================
+// It flickers like a lamp with a loose wire: when it appears, and again every few seconds.
+export function createCountdown(camera) {
+  const W = 640, H = 120, canvas = document.createElement("canvas"), pen = canvas.getContext("2d");
+  canvas.width = W; canvas.height = H;
+  const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.12), new THREE.MeshBasicMaterial({ map, transparent: true, depthTest: false, depthWrite: false, fog: false }));
+  mesh.name = "countdown"; mesh.renderOrder = 989; mesh.visible = false; camera.add(mesh);
+  let shown = "", rest = 0, flicker = 0;
+  return {
+    mesh,
+    // left: { words, hurry } or null = nothing. low: how far below the middle of the view, 1.3 m away.
+    update(dt, left, low) {
+      if (!left) { mesh.visible = false; return; }
+      if (!mesh.visible) { mesh.visible = true; flicker = 0.7; }
+      const key = left.words + left.hurry;
+      if (key !== shown) {
+        shown = key;
+        pen.clearRect(0, 0, W, H);
+        pen.font = "bold 88px Impact, 'Arial Black', 'Roboto Condensed', sans-serif"; pen.textAlign = "center"; pen.textBaseline = "middle"; pen.lineJoin = "round";
+        pen.lineWidth = 14; pen.strokeStyle = "#071016"; pen.strokeText(left.words, W / 2, H / 2 + 4);
+        pen.fillStyle = left.hurry ? "#ff5a48" : "#d9f7ff"; pen.fillText(left.words, W / 2, H / 2 + 4);
+        map.needsUpdate = true;
+      }
+      if ((flicker -= dt) < -rest) { flicker = 0.2 + Math.random() * 0.3; rest = (left.hurry ? 0.8 : 1.6) + Math.random() * 2.2; }
+      mesh.material.opacity = flicker > 0 ? (Math.sin(flicker * 41) + 0.6 * Math.sin(flicker * 67) > 0.15 ? 0.25 : 0.95) : 0.95;
+      mesh.position.set(0, -low, -1.3);
+    }
   };
 }
