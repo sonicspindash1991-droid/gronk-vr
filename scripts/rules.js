@@ -47,7 +47,9 @@ export function contactFeedback(booting, landed, surface = "concrete") {
 export function surfaceAt(pos, boxes) {
   let nearest = Infinity, kind;
   for (const b of boxes) {
-    const { centre: c, half: h } = b, dx = pos.x - c.x, dy = pos.y - c.y, dz = pos.z - c.z;
+    const { centre: c, half: h, turn } = b, dy = pos.y - c.y;
+    let dx = pos.x - c.x, dz = pos.z - c.z;
+    if (turn) [dx, dz] = [dx * turn.c - dz * turn.s, dx * turn.s + dz * turn.c];
     const ly = b.cos === undefined ? dy : dy * b.cos + dz * b.sin, lz = b.cos === undefined ? dz : -dy * b.sin + dz * b.cos;
     const away = Math.hypot(Math.max(0, Math.abs(dx) - h.x), Math.max(0, Math.abs(ly) - h.y), Math.max(0, Math.abs(lz) - h.z));
     if (away < nearest) { nearest = away; kind = b.kind; }

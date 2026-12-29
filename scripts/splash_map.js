@@ -1,23 +1,24 @@
 // The map of DON'T SPLASH: where the lobby, the pool and the room on the other side are, and where the platforms of each level lie.
-// It stands on its own, 70 m east of SANDBOX. Everything is in metres: x = east, y = up, z = south. The crossing goes from south to north.
+// It stands on its own, far east of SANDBOX: first the lobby, then the hall. Everything is in metres: x = east, y = up, z = south. The crossing goes from south to north.
 // No drawing here: that is splash_view.js. The rules of a round are in splash_round.js.
 
-export const HALL = { x: [94, 134], z: [0, 80], top: 14 };          // the big hall
-export const WATER = { z: [5, 70], y: -0.42, floor: -3.4 };          // north and south edge of the water, its surface, and the bottom
+export const HALL = { x: [180, 236], z: [0, 136], top: 16 };        // the big hall
+export const MID = 208;                                              // its middle, from west to east
+export const WATER = { z: [10, 122], y: -0.42, floor: -3.4 };        // north and south edge of the water, its surface, and the bottom
 export const DECK = 0;                                               // height of the floor at both ends
 export const PLATFORM = { TOP: -0.12, THICK: 0.5 };                  // the platforms lie a little lower than that
-export const DOOR = { x: [111.5, 116.5], top: 3.6, z: [-0.6, 0] };   // the way into the room on the other side
-export const GOAL = { x: [107, 121], z: [-11.6, -0.6], top: 4.6 };   // that room
+export const DOOR = { x: [MID - 2.5, MID + 2.5], top: 3.6, z: [-0.6, 0] };   // the way into the room on the other side
+export const GOAL = { x: [MID - 7, MID + 7], z: [-11.6, -0.6], top: 4.6 };   // that room
 export const LOBBY = { x: [145, 155], z: [20, 30], top: 5 };
-export const PILLAR = 2.2;                                           // radius
-export const PILLARS = [[103.5, 58], [124.5, 58], [108.5, 47], [102, 35.5], [126, 35.5], [119.5, 24.5], [103.5, 14], [124.5, 14]];
+export const PILLAR = 4.2;                                           // radius
+export const PILLARS = [[191, 107], [225, 107], [202.5, 86], [191, 65], [225, 65], [213.5, 44], [191, 23], [225, 23]];
 
 export const LOBBY_SPAWN = { x: 150, y: 0, z: 26, yaw: 0 };
 // Where player number i of a round starts.
-export const startSpot = (i) => ({ x: 114 + ((i % 8) - 3.5) * 2.4, y: 0, z: HALL.z[1] - 4, yaw: 0 });
+export const startSpot = (i) => ({ x: MID + ((i % 8) - 3.5) * 2.4, y: 0, z: HALL.z[1] - 4, yaw: 0 });
 export const inSplash = (x) => x > 90;
 // Which part of this map is that? "lobby", "goal" (the room on the other side) or "hall".
-export const partOf = ({ x, z }) => (x > 136 ? "lobby" : z < DOOR.z[1] - 0.25 ? "goal" : "hall");
+export const partOf = ({ x, z }) => (x < 165 ? "lobby" : z < DOOR.z[1] - 0.25 ? "goal" : "hall");
 
 // ================= Water =================
 let rise = 0; // how far the water has come up: when the time is over it floods the hall
@@ -60,67 +61,134 @@ export const STILL_BOXES = [
   // The lobby.
   ...shell(LOBBY), makeBox(LOBBY.x, [-1, 0], LOBBY.z),
   // Pillars: a few crossed boxes each, close enough to round.
-  ...PILLARS.flatMap(([x, z]) => [10, 28, 45, 62, 80].map((a) => { const w = PILLAR * Math.cos((a * Math.PI) / 180), d = PILLAR * Math.sin((a * Math.PI) / 180); return makeBox([x - w, x + w], [F, HALL.top], [z - d, z + d]); }))
+  ...PILLARS.flatMap(([x, z]) => [7, 20, 33, 45, 57, 70, 83].map((a) => { const w = PILLAR * Math.cos((a * Math.PI) / 180), d = PILLAR * Math.sin((a * Math.PI) / 180); return makeBox([x - w, x + w], [F, HALL.top], [z - d, z + d]); }))
 ];
 // The platforms use these, a new level puts them somewhere else. Unused ones wait far below.
-const MOST = 56, AWAY = [-60, -59];
+const MOST = 90, AWAY = [-60, -59];
 export const PLATFORM_BOXES = Array.from({ length: MOST }, () => makeBox(HALL.x, AWAY, WATER.z));
 export const SPLASH_BOXES = [...STILL_BOXES, ...PLATFORM_BOXES, DOOR_BOX];
 
 // ================= Levels =================
+// Long slabs that lie in the water at any angle. The sizes were measured in a recording of the pool this map is based on.
+export const TILE = 0.6;  // size of a tile on the floor and on the platforms, in metres
 export const LEVELS = {
-  GAP: [1.7, 2.6],      // the water between two rows of platforms, in metres, on level 1
-  WIDER: 0.05,          // and how much wider the widest gaps get with each level
-  REACH: 3.1,           // no jump on the way across is ever longer than this
-  ASIDE: 1.4,           // the least water between two platforms next to each other
-  DEPTH: [3.4, 6.6], WIDTH: [3.6, 8],
-  QUICK: 4.7,           // from level 2 on none is deeper than this: they sink after a second, and that is how far you run in one
-  SMALLER: 0.045,       // platforms shrink by this share each level...
-  LEAST: 0.6,           // ...down to this
-  STAYS: [0.62, 0.06, 0.25] // from level 2 on: the share of platforms with a dark border, how much less each level, and the least
+  WIDE: [8, 10], LONG: [18, 31],  // how big a platform is on level 1, in tiles
+  SHORT: 10,                      // where nothing longer fits it may be this short
+  TRIES: 5000,                    // how many spots are tried; more = fuller
+  SMALLER: 0.035,                 // they shrink by this share each level...
+  LEAST: 0.75,                    // ...down to this
+  GAP: 2.5, WIDER: 0.12,          // there is never less water between two platforms than this, in metres, and how much more each level
+  WIDEST: 3.3,                    // but never more than this
+  REACH: 4.9,                     // no jump on the way across has to be longer than this
+  RUN: 7.5,                       // and on the shortest way you never run further than this over a platform that sinks
+  STAYS: [0.62, 0.06, 0.25]       // from level 2 on: the share of platforms with a dark border, how much less each level, and the least
 };
 // Random numbers that are the same for everybody who starts with the same seed.
 function dice(seed) {
   let a = seed >>> 0;
   return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-const apart = (a, b) => Math.hypot(Math.max(0, a.x[0] - b.x[1], b.x[0] - a.x[1]), Math.max(0, a.z[0] - b.z[1], b.z[0] - a.z[1]));
-const atPillar = ({ x, z }) => PILLARS.some(([px, pz]) => Math.hypot(Math.max(0, x[0] - px, px - x[1]), Math.max(0, z[0] - pz, pz - z[1])) < PILLAR + 0.35);
+// A platform: { x, z: its middle, w, d: how wide and long it is, a: how far it is turned, in radians, turn: the cosine and sine of that, stays: does it have a dark border?, corners: four { x, z } }.
+function slab(x, z, w, d, a) {
+  const turn = { c: Math.cos(a), s: Math.sin(a) }, p = { x, z, w, d, a, turn };
+  p.corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, k]) => toWorld(p, (i * w) / 2, (k * d) / 2));
+  p.far = Math.hypot(w, d) / 2;
+  return p;
+}
+// From a spot on a platform (metres from its middle, along its own sides) to the world, and back.
+export const toWorld = ({ x, z, turn: { c, s } }, px, pz) => ({ x: x + px * c + pz * s, z: z - px * s + pz * c });
+export const toSlab = ({ x, z, turn: { c, s } }, px, pz) => ({ x: (px - x) * c - (pz - z) * s, z: (px - x) * s + (pz - z) * c });
+// Is this spot on the platform? by: how far next to it still counts.
+export function isOn(p, px, pz, by = 0) { const o = toSlab(p, px, pz); return Math.abs(o.x) < p.w / 2 + by && Math.abs(o.z) < p.d / 2 + by; }
+const besides = (p, { x, z }) => { const o = toSlab(p, x, z); return Math.hypot(Math.max(0, Math.abs(o.x) - p.w / 2), Math.max(0, Math.abs(o.z) - p.d / 2)); }; // from a spot to the platform
+// The water between two platforms, in metres; 0 when they touch.
+export function apart(a, b) {
+  if (Math.hypot(a.x - b.x, a.z - b.z) > a.far + b.far + 6) return 9;
+  const split = [a, b].some(({ turn: { c, s } }) => [[c, -s], [s, c]].some(([nx, nz]) => { const [p, q] = [a, b].map((r) => r.corners.map((o) => o.x * nx + o.z * nz)); return Math.max(...p) < Math.min(...q) || Math.max(...q) < Math.min(...p); }));
+  return split ? Math.min(...a.corners.map((o) => besides(b, o)), ...b.corners.map((o) => besides(a, o))) : 0;
+}
+// Is there at least this much water between two platforms? Quicker than apart(), and a little strict where two corners meet.
+function clear(a, b, gap) {
+  const dx = b.x - a.x, dz = b.z - a.z, k = Math.abs(a.turn.c * b.turn.c + a.turn.s * b.turn.s), l = Math.abs(a.turn.c * b.turn.s - a.turn.s * b.turn.c);
+  for (const [p, q] of [[a, b], [b, a]]) {
+    const { c, s } = p.turn;
+    if (Math.abs(dx * c - dz * s) >= gap + (p.w + q.w * k + q.d * l) / 2 || Math.abs(dx * s + dz * c) >= gap + (p.d + q.d * k + q.w * l) / 2) return true;
+  }
+  return false;
+}
+// The floors at both ends count as platforms too.
+const deck = (from, to) => ({ ...slab((HALL.x[0] + HALL.x[1]) / 2, (from + to) / 2, HALL.x[1] - HALL.x[0], to - from, 0), far: 99 });
+export const START = deck(WATER.z[1], HALL.z[1]), END = deck(HALL.z[0], WATER.z[0]);
 
 function attempt(level, seed) {
-  const rand = dice(seed), between = (lo, hi) => lo + (hi - lo) * rand(), small = Math.max(LEVELS.LEAST, 1 - LEVELS.SMALLER * (level - 1));
-  const start = { x: HALL.x, z: [WATER.z[1], HALL.z[1]] }, end = { x: HALL.x, z: [HALL.z[0], WATER.z[0]] }, all = [];
-  const [least, , floor] = LEVELS.STAYS, share = Math.max(floor, least - LEVELS.STAYS[1] * (level - 2));
-  let reached = [start], edge = WATER.z[1];
-  while (edge - WATER.z[0] > LEVELS.REACH - 0.15) {
-    const gap = between(LEVELS.GAP[0], Math.min(LEVELS.REACH - 0.15, LEVELS.GAP[1] + LEVELS.WIDER * (level - 1))), south = edge - gap;
-    let deep = between(LEVELS.DEPTH[0] * small, Math.min(LEVELS.DEPTH[1] * small, level > 1 ? LEVELS.QUICK : Infinity));
-    if (south - deep < WATER.z[0] + 1) deep = Math.max(1.6, south - WATER.z[0] - 1.3); // the last row stops in front of the deck
-    const row = [], fits = (p) => p.x[0] > HALL.x[0] + 0.6 && p.x[1] < HALL.x[1] - 0.6 && p.z[0] > WATER.z[0] + 0.7 && !atPillar(p) && row.every((o) => apart(o, p) > LEVELS.ASIDE);
-    const make = (x, w, shift = 0) => ({ x: [x - w / 2, x + w / 2], z: [south - deep + shift, south + shift] });
-    const wanted = 2 + Math.floor(rand() * (level < 5 ? 2.3 : 1.7));
-    for (let i = 0, tries = 0; i < wanted && tries < 60; tries++) {
-      const w = between(...LEVELS.WIDTH) * small, from = reached[Math.floor(rand() * reached.length)];
-      const x = i ? between(HALL.x[0] + 1 + w / 2, HALL.x[1] - 1 - w / 2) : between(Math.max(HALL.x[0] + 1, from.x[0] - 1) + w / 2, Math.min(HALL.x[1] - 1, from.x[1] + 1) - w / 2); // the first one of a row can always be reached
-      const p = make(x, w, i ? -0.3 * rand() : 0);
-      if (!fits(p) || (!i && apart(p, from) > LEVELS.REACH)) continue;
-      row.push(p); i++;
+  const rand = dice(seed), small = Math.max(LEVELS.LEAST, 1 - LEVELS.SMALLER * (level - 1)), gap = Math.min(LEVELS.WIDEST, LEVELS.GAP + LEVELS.WIDER * (level - 1)), all = [];
+  const tiles = ([lo, hi]) => Math.max(5, Math.round((lo + (hi - lo) * rand()) * small)), [x0, x1] = [HALL.x[0] + 0.8, HALL.x[1] - 0.8], [z0, z1] = [WATER.z[0] + 2, WATER.z[1] - 2];
+  // Pick a free spot and put the longest platform there that fits. Of a few of those, the one that lies closest to the others is kept, so little water is wasted.
+  // Platforms that lie close together point roughly the same way, and that way drifts from one end of the hall to the other.
+  const lean = [rand(), rand()].map((v) => v * 6.283);
+  let options = [];
+  for (let i = 0; i < LEVELS.TRIES && all.length < MOST; i++) {
+    const late = i > LEVELS.TRIES * 0.6; // by now only the holes are left
+    if (options.length >= (late ? 2 : 25) || (options.length && i % 150 === 149)) { all.push(options.reduce((a, b) => (b.score > a.score ? b : a))); options = []; }
+    const x = x0 + (x1 - x0) * rand(), z = z0 + (z1 - z0) * rand(), w = tiles(LEVELS.WIDE) * TILE, long = tiles(LEVELS.LONG), least = Math.max(LEVELS.SHORT, late ? 0 : 15) * small;
+    const a = 0.7 * Math.sin(z / 15 + lean[0]) + 0.5 * Math.sin(x / 11 + lean[1]) + (rand() - 0.5) * 0.6, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+    if (all.some((o) => besides(o, { x, z }) < gap + w / 2) || PILLARS.some(([px, pz]) => Math.hypot(px - x, pz - z) < PILLAR + 1 + w / 2)) continue;
+    for (let d = long; d >= least; d -= 1) {
+      let p = null;
+      for (const shift of [0, 1.5, -1.5, 3, -3]) { // slide it along itself a little if that helps
+        const qx = x + Math.sin(a) * shift, qz = z + Math.cos(a) * shift, ex = (w * c + d * TILE * s) / 2, ez = (w * s + d * TILE * c) / 2;
+        if (qx - ex < x0 || qx + ex > x1 || qz - ez < z0 || qz + ez > z1) continue;
+        const q = slab(qx, qz, w, d * TILE, a);
+        if (!PILLARS.some(([px, pz]) => besides(q, { x: px, z: pz }) < PILLAR + 1) && all.every((o) => clear(o, q, gap))) { p = q; break; }
+      }
+      if (!p) continue;
+      const near = [p.x - x0 - 3, x1 - p.x - 3, ...PILLARS.map(([px, pz]) => besides(p, { x: px, z: pz }) - PILLAR + 1.5), ...all.map((o) => apart(o, p))].sort((m, n) => m - n);
+      p.score = p.d - 2 * (Math.min(near[0], 9) + Math.min(near[1], 9));
+      options.push(p);
+      break;
     }
-    const good = row.filter((p) => reached.some((o) => apart(o, p) <= LEVELS.REACH));
-    if (!good.length) return null;
-    all.push(...row);
-    reached = good; edge = south - deep;
   }
-  if (!reached.some((p) => apart(p, end) <= LEVELS.REACH) || all.length > MOST) return null;
-  return all.map((p) => ({ ...p, stays: level < 2 || rand() < share }));
+  const [most, less, floor] = LEVELS.STAYS, share = Math.max(floor, most - less * (level - 2)), way = wayAcross(all);
+  if (!way) return null;
+  for (const p of all) p.stays = level < 2 || rand() < share;
+  // On the shortest way nobody has to run far over something that sinks.
+  for (const { p, run } of way) if (run > LEVELS.RUN) p.stays = true;
+  return all;
 }
-// The platforms of a level: [{ x, z, stays: does it have a dark border? }]. The same for everybody.
+// The spot on a platform closest to another spot, at least `inset` metres from its edges.
+export function nearest(p, { x, z }, inset = 0) { const o = toSlab(p, x, z), k = (v, h) => Math.max(Math.min(inset, h) - h, Math.min(h - Math.min(inset, h), v)); return toWorld(p, k(o.x, p.w / 2), k(o.z, p.d / 2)); }
+// The shortest way from the south end to the north end, or null: [{ p: platform, run: metres from where you land on it to where you jump off }], without the two ends.
+export function wayAcross(all) {
+  const list = [START, ...all, END], cost = list.map(() => Infinity), from = [], land = [{ x: MID, z: WATER.z[1] + 4 }], run = [], open = new Set(list.keys());
+  cost[0] = 0;
+  while (open.size) {
+    let u = -1;
+    for (const k of open) if (u < 0 || cost[k] < cost[u]) u = k;
+    open.delete(u);
+    if (cost[u] === Infinity) return null;
+    if (u === list.length - 1) break;
+    for (const v of open) {
+      if (apart(list[u], list[v]) > LEVELS.REACH) continue;
+      let a = land[u], b = a;
+      for (let k = 0; k < 8; k++) { b = nearest(list[v], a); a = nearest(list[u], b); } // where the two come closest
+      const far = Math.hypot(a.x - land[u].x, a.z - land[u].z), whole = cost[u] + far + Math.hypot(a.x - b.x, a.z - b.z);
+      if (whole < cost[v]) { cost[v] = whole; from[v] = u; run[v] = far; land[v] = b; }
+    }
+  }
+  const way = [];
+  for (let v = list.length - 1; from[v] > 0; v = from[v]) way.unshift({ p: list[from[v]], run: run[v] });
+  return way;
+}
+// The platforms of a level, see slab(). The same for everybody.
 export function layout(level, seed) {
   for (let i = 0; i < 200; i++) { const list = attempt(level, seed + i * 7919); if (list) return list; }
   throw new Error("No way across the water");
 }
 // Puts a platform's box where the platform is. down: how far it has sunk.
 export function placePlatform(i, p, down = 0) {
-  if (!p) return setBox(PLATFORM_BOXES[i], HALL.x, AWAY, WATER.z);
-  return setBox(PLATFORM_BOXES[i], p.x, [PLATFORM.TOP - PLATFORM.THICK - down, PLATFORM.TOP - down], p.z);
+  if (!p) { PLATFORM_BOXES[i].turn = undefined; return setBox(PLATFORM_BOXES[i], HALL.x, AWAY, WATER.z); }
+  const b = setBox(PLATFORM_BOXES[i], [p.x - p.w / 2, p.x + p.w / 2], [PLATFORM.TOP - PLATFORM.THICK - down, PLATFORM.TOP - down], [p.z - p.d / 2, p.z + p.d / 2]);
+  b.turn = p.turn;
+  for (const k of ["x", "z"]) { const all = p.corners.map((o) => o[k]); b.min[k] = Math.min(...all); b.max[k] = Math.max(...all); }
+  return b;
 }

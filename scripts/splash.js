@@ -4,24 +4,26 @@
 import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
 import { BITE, SWIM, Undertow, heldAt, throwOf } from "./undertow.js";
-import { DECK, HALL, PLATFORM, PLATFORM_BOXES, WATER, layout, partOf, placePlatform, setRise, startSpot, waterAt, waterLevel } from "./splash_map.js";
+import { DECK, HALL, MID, PILLAR, PILLARS, PLATFORM, PLATFORM_BOXES, WATER, isOn, layout, partOf, placePlatform, setRise, startSpot, waterAt, waterLevel } from "./splash_map.js";
 import { clockWords, createRound } from "./splash_round.js";
 import { createPool } from "./splash_view.js";
 import { createBlood } from "./blood.js";
 
-export const SINK = { WAIT: 1, FALL: 0.7, BACK: 8, DEEP: 2.6 };  // seconds until a touched platform goes, how long it takes, seconds until it is back, metres
+export const SINK = { WAIT: 1, FALL: 2, BACK: 8, DEEP: 2.6 };  // seconds until a touched platform goes, how long it takes, seconds until it is back, metres
+export const STRIDE = { RUN: 1.5, LEAP: 1.35 };                  // how much faster you run (PC) and harder you jump on this map: a jump is about 9 m long and 2 m high
 export const FLOOD = { RISE: 1.25, TIME: 2.6, LATE: 3.6 };       // time is over: how far the water comes up, in how many seconds, and when she takes whoever is still dry
 const TOUCH = 0.06;        // a body this deep in the water has fallen in
 const BODY = 0.56;         // from the eyes to the bottom of a gronk
 const MOST = 5;            // attacks at once
-const LANES = [[98, 64], [109, 65], [119, 65], [130.5, 62], [131, 47], [119.5, 41], [119.5, 31], [130, 26], [131, 12], [122, 8.5], [110, 9], [109.5, 17], [98, 21], [97, 40], [107.5, 40.5], [98, 50]]; // where Undertow swims while nobody is in the water, clear of the pillars
+const FARTHEST = 42;       // metres she swims to get to you, at most
+const LANES = [[208, 115], [213, 100], [214, 88], [222, 78], [232, 65], [223, 54], [223, 42], [218, 32], [213, 22], [207, 15], [202, 26], [203, 38], [201, 52], [201, 66], [194, 76], [190, 87], [196, 97], [202, 105]]; // where Undertow swims while nobody is in the water, clear of the pillars
 
 // me: { id, head: where my eyes are, state, part(): am I on this map and free?, warp(spot or null): take me there, true when it works, caught(attack), send(name, data), order(): ids, longest in the room first, lost(): arms I lost }.
 // others: id -> { pose, quiet, here: on this map? }. bitten(id, attack, pose): somebody lost their face; returns their corpse or null. say(words, color). sound(name, at, how).
 export function createSplash({ scene, model, nav, corpses, others, me, bitten, say, sound }) {
   const view = createPool(scene), round = createRound(), V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
   const ground = (x, y, z) => { // for blood: the platform or the floor under a spot, else the water
-    for (const b of PLATFORM_BOXES) if (x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z && b.max.y > waterLevel()) return b.max.y;
+    for (const [i, p] of level.entries()) if (PLATFORM_BOXES[i].max.y > waterLevel() && isOn(p, x, z)) return PLATFORM_BOXES[i].max.y;
     return Math.max(DECK, waterAt(x, z)) > DECK || !Number.isFinite(waterAt(x, z)) ? Math.max(DECK, waterAt(x, z)) : waterLevel();
   };
   const blood = createBlood(scene, { hit: nav.hit, floor: ground }, 3);
@@ -70,16 +72,16 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
       sinking.set(i, t);
       placePlatform(i, level[i], down);
       view.sink(i, down, t < SINK.WAIT ? 0.35 + 0.65 * t : 0);
-      if (t0 < SINK.WAIT && t >= SINK.WAIT) { const { x, z } = level[i]; sound("splash.wav", V((x[0] + x[1]) / 2, WATER.y, (z[0] + z[1]) / 2), { loud: 0.22, pitch: 0.62 }); for (const [a, b] of [[x[0], z[0]], [x[1], z[1]]]) view.ripple(a, b, 1.4, 1.3); }
+      if (t0 < SINK.WAIT && t >= SINK.WAIT) { const { x, z, corners } = level[i]; sound("splash.wav", V(x, WATER.y, z), { loud: 0.3, pitch: 0.62 }); for (const o of corners) view.ripple(o.x, o.z, 1.8, 1.3); }
     }
   }
   // Am I standing on, or holding, something that sinks?
   function feel() {
     if (round.now.level < 2) return;
-    const { head } = me, foot = head.y - BODY, on = ({ x, z }, px, pz, by) => px > x[0] - by && px < x[1] + by && pz > z[0] - by && pz < z[1] + by;
+    const { head } = me, foot = head.y - BODY;
     level.forEach((p, i) => {
       if (p.stays || sinking.has(i)) return;
-      const stands = Math.abs(foot - PLATFORM.TOP) < 0.09 && on(p, head.x, head.z, 0.12), holds = me.state.hands.some((h) => h.init && h.touching && h.pos.y < PLATFORM.TOP + 0.14 && h.pos.y > PLATFORM.TOP - PLATFORM.THICK && on(p, h.pos.x, h.pos.z, 0.09));
+      const stands = Math.abs(foot - PLATFORM.TOP) < 0.09 && isOn(p, head.x, head.z, 0.12), holds = me.state.hands.some((h) => h.init && h.touching && h.pos.y < PLATFORM.TOP + 0.14 && h.pos.y > PLATFORM.TOP - PLATFORM.THICK && isOn(p, h.pos.x, h.pos.z, 0.09));
       if ((stands || holds) && touch(i)) me.send("sink", { k: built, i });
     });
   }
@@ -88,14 +90,20 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
   // I fell in. Everything about the attack is decided here, once.
   function fall() {
     const { head } = me, main = actors[0], y = round.now.phase === "flood" ? WATER.y + FLOOD.RISE : waterLevel(), at = { x: head.x, z: head.z };
-    let from = main && !main.attack && main.visible ? { x: main.at.x, z: main.at.z } : { x: at.x + (at.x > 114 ? -9 : 9), z: at.z - 9 }, far = Math.hypot(at.x - from.x, at.z - from.z);
+    let from = main && !main.attack && main.visible ? { x: main.at.x, z: main.at.z } : { x: at.x + (at.x > MID ? -9 : 9), z: at.z - 9 }, far = Math.hypot(at.x - from.x, at.z - from.z);
     if (far < 2.5) { const k = 2.5 / (far || 1); from = far ? { x: at.x + (from.x - at.x) * k, z: at.z + (from.z - at.z) * k } : { x: at.x, z: at.z - 2.5 }; far = 2.5; }
+    if (far > FARTHEST) { const k = FARTHEST / far; from = { x: at.x + (from.x - at.x) * k, z: at.z + (from.z - at.z) * k }; far = FARTHEST; } // from the other end of the hall she takes a short cut nobody sees
     // Which wall does she throw it at? The nearest one with nothing in the way.
-    let out = { x: at.x > 114 ? 1 : -1, z: 0 }, wall = Infinity;
+    let out = { x: at.x > MID ? 1 : -1, z: 0 }, wall = Infinity;
     const open = (end) => [-0.75, 0, 0.75].every((aside) => !nav.hit({ x: at.x, y: y + 1.5, z: at.z + aside }, { ...end, z: end.z + aside }, MAP_BOXES)); // wide enough for a whole body
     for (const s of [-1, 1]) for (const turn of [0, 0.4, -0.4, 0.8, -0.8]) {
       const dir = { x: s * Math.cos(turn), z: Math.sin(turn) }, whole = (s > 0 ? HALL.x[1] - at.x : at.x - HALL.x[0]) / Math.cos(turn), end = { x: at.x + dir.x * whole * 0.97, y: y + 1.7, z: at.z + dir.z * whole * 0.97 };
       if (whole >= wall || whole < 1.8 || end.z < 1 || end.z > HALL.z[1] - 1 || !open(end)) continue;
+      out = dir; wall = whole;
+    }
+    if (wall > 27) for (const [x, z] of PILLARS) { // in the middle of the hall no wall is close enough: then it is a pillar
+      const whole = Math.hypot(x - at.x, z - at.z) - PILLAR, dir = { x: (x - at.x) / (whole + PILLAR), z: (z - at.z) / (whole + PILLAR) };
+      if (whole < 3 || whole >= wall || !open({ x: at.x + dir.x * (whole - 1), y: y + 1.7, z: at.z + dir.z * (whole - 1) })) continue;
       out = dir; wall = whole;
     }
     const data = { x: at.x, z: at.z, y, f: [from.x, from.z], o: [out.x, out.z], a: Math.min(SWIM.LONGEST, Math.max(SWIM.SHORTEST, far / SWIM.SPEED)), d: Number.isFinite(wall) ? wall : 10 };
@@ -157,7 +165,7 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
     return (seen = best);
   }
 
-  const good = (d) => d && [d.x, d.z, d.y, d.a, d.d].every(Number.isFinite) && [d.f, d.o].every((l) => Array.isArray(l) && l.length === 2 && l.every((v) => Number.isFinite(v) && Math.abs(v) < 500)) && d.x > HALL.x[0] - 1 && d.x < HALL.x[1] + 1 && d.z > HALL.z[0] - 1 && d.z < HALL.z[1] + 1 && d.y > -1 && d.y < 2 && d.a > 0.1 && d.a < 4 && d.d > 0 && d.d < 60;
+  const good = (d) => d && [d.x, d.z, d.y, d.a, d.d].every(Number.isFinite) && [d.f, d.o].every((l) => Array.isArray(l) && l.length === 2 && l.every((v) => Number.isFinite(v) && Math.abs(v) < 500)) && d.x > HALL.x[0] - 1 && d.x < HALL.x[1] + 1 && d.z > HALL.z[0] - 1 && d.z < HALL.z[1] + 1 && d.y > -1 && d.y < 2 && d.a > 0.1 && d.a < 4 && d.d > 0 && d.d < 90;
   return {
     view, round, attacks, actors, sinking, blood,
     get level() { return level; },
@@ -222,7 +230,8 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
       if (now.phase === "count" || now.phase === "idle") view.clock(clockWords(now.left), "NEXT ROUND", now.phase === "count" && now.left <= 5);
       else if (now.phase === "clear") view.clock(clockWords(now.left), "NEXT LEVEL");
       else view.clock(clockWords(flood ? 0 : now.left), flood ? "TIME'S UP" : `LEVEL ${now.level}`, flood || now.left <= 15);
-      left = plays && part !== "lobby" && now.phase !== "clear" ? { words: `${clockWords(flood ? 0 : now.left)} LEFT`, hurry: flood || now.left <= 15 } : null;
+      const show = flood || now.age < 4.5 || now.left % 30 > 26 || now.left <= 10; // when a level starts, every half minute, and at the end
+      left = plays && show && part !== "lobby" && now.phase !== "clear" ? { words: `${clockWords(flood ? 0 : now.left)} LEFT`, hurry: flood || now.left <= 15 } : null;
       const focus = furthest();
       if (part === "lobby" && look.z < 0.35) view.film(renderer, dt, round.running() || attacks.size ? focus : null);
     },

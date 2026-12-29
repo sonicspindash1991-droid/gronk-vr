@@ -2,11 +2,11 @@
 // All tiles are one material: one picture of tiles, and the colours and the light are in the corners of the walls.
 import * as THREE from "three";
 import { MIST } from "./world.js";
-import { DECK, DOOR, GOAL, HALL, LOBBY, PILLAR, PILLARS, PLATFORM, WATER, waterLevel } from "./splash_map.js";
+import { DECK, DOOR, GOAL, HALL, LOBBY, MID, PILLAR, PILLARS, PLATFORM, TILE, WATER, toWorld, waterLevel } from "./splash_map.js";
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const COLORS = { wall: "#a7c4dc", band: "#56697a", ceiling: "#bcd6e8", deck: "#b7bdae", edge: "#5d6a70", mint: "#7bcdb5", mintside: "#8fdcc4", border: "#24282c", bottom: "#4b86c4", lobby: "#b4d2e2", lobbyfloor: "#c3c8ba", goal: "#eebd72", goalfloor: "#d9a968", pillar: "#9db8d0" };
-const BIG = 0.6, SMALL = 0.3; // size of a tile on the floor and on the walls, in metres
+const BIG = TILE, SMALL = 0.3; // size of a tile on the floor and on the walls, in metres
 const SCREEN = { w: 4.9, h: 2.62, y: 1.72 }, CLOCK = { w: 2.9, h: 1.3, y: 4.0 }; // on the north wall of the lobby
 const FPS = 15;               // pictures per second on the camera screen
 
@@ -63,8 +63,13 @@ class Tiles {
     if (!skip.includes("c")) this.quad(V(x[0], top, z[0]), V(w), V(0, 0, d), size, ceiling, light);
     return this;
   }
+  // Moves everything that was added since `from` corners: platform p was drawn with one corner at 0, 0.
+  put(from, p) {
+    for (let i = from * 3; i < this.position.length; i += 3) { const o = toWorld(p, this.position[i] - p.w / 2, this.position[i + 2] - p.d / 2); this.position[i] = o.x; this.position[i + 2] = o.z; }
+    return this;
+  }
   pillar(x, z, radius, y0, y1, color, light) {
-    const N = 28, first = this.position.length / 3, rows = Math.max(1, Math.round((y1 - y0) / 1.5)), c = new THREE.Color(color), around = Math.round((radius * 2 * Math.PI) / SMALL / 4) || 1;
+    const N = 40, first = this.position.length / 3, rows = Math.max(1, Math.round((y1 - y0) / 1.5)), c = new THREE.Color(color), around = Math.round((radius * 2 * Math.PI) / SMALL / 4) || 1;
     for (let j = 0; j <= rows; j++) for (let i = 0; i <= N; i++) {
       const a = (i / N) * Math.PI * 2, y = y0 + ((y1 - y0) * j) / rows, l = light({ x: x + Math.sin(a) * radius, y, z }) * (0.9 + 0.12 * Math.sin(a + 0.6));
       this.position.push(x + Math.sin(a) * radius, y, z + Math.cos(a) * radius); this.uv.push((i / N) * around, y / SMALL / 4); this.color.push(c.r * l, c.g * l, c.b * l);
@@ -151,7 +156,7 @@ export function createPool(scene) {
   for (const [x, z] of PILLARS) { h.pillar(x, z, PILLAR, BAND, HALL.top, COLORS.pillar, (p) => 0.8 + 0.34 * Math.min(1, p.y / 10)); h.pillar(x, z, PILLAR, WATER.floor, BAND, COLORS.band, (p) => (p.y < -0.3 ? 0.7 : 1)); }
   hall.add(h.mesh(tiles, "splash-hall"));
   const lamps = [];
-  for (let z = 5; z < HALL.z[1]; z += 7.8) for (const x of [98, 106, 114, 122, 130]) lamps.push([x, HALL.top - 0.02, z, 1.9, 1]);
+  for (let z = 6; z < HALL.z[1]; z += 9.5) for (const x of [-23, -13.8, -4.6, 4.6, 13.8, 23]) lamps.push([MID + x, HALL.top - 0.02, z, 2.2, 1.1]);
   const lampMesh = (list, name) => { const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2), glowing, list.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(); list.forEach(([x, y, z, w, d], i) => mesh.setMatrixAt(i, m.compose(V(x, y, z), q, V(w, 1, d)))); mesh.frustumCulled = false; mesh.name = name; return mesh; };
   hall.add(lampMesh(lamps, "splash-lamps"));
 
@@ -162,7 +167,9 @@ export function createPool(scene) {
   for (const [a, b, lo] of [[GOAL.x[0], dx[0], 0], [dx[1], GOAL.x[1], 0], [dx[0], dx[1], dt]]) g.quad(V(b, lo, GOAL.z[1]), V(a - b), V(0, GOAL.top - lo), SMALL, COLORS.goal, warm);
   g.quad(V(dx[0], 0, 0), V(dx[1] - dx[0]), V(0, 0, DOOR.z[0]), BIG, COLORS.goalfloor); g.quad(V(dx[0], dt, DOOR.z[0]), V(dx[1] - dx[0]), V(0, 0, -DOOR.z[0]), SMALL, COLORS.goal);
   g.quad(V(dx[0], 0, 0), V(0, 0, DOOR.z[0]), V(0, dt), SMALL, COLORS.goal); g.quad(V(dx[1], 0, DOOR.z[0]), V(0, 0, -DOOR.z[0]), V(0, dt), SMALL, COLORS.goal);
-  goal.add(g.mesh(tiles, "splash-goal"), lampMesh([-3.6, -8.6].flatMap((z) => [110.5, 117.5].map((x) => [x, GOAL.top - 0.02, z, 1.5, 0.8])), "splash-goal-lamps"));
+  goal.add(g.mesh(tiles, "splash-goal"), lampMesh([-3.6, -8.6].flatMap((z) => [MID - 3.5, MID + 3.5].map((x) => [x, GOAL.top - 0.02, z, 1.5, 0.8])), "splash-goal-lamps"));
+  // Two lamps next to the door: they shine through the mist from much further away than anything else.
+  for (const s of [-1, 1]) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.75, 0.24), new THREE.MeshBasicMaterial({ color: "#ffdf9e", fog: false })); m.position.set(MID + s * 3.5, 2.2, 0.14); m.name = "splash-door-lamp"; goal.add(m); }
   const shut = new Tiles().box(dx, [0, dt], [DOOR.z[0] + 0.1, DOOR.z[1] - 0.1], SMALL, COLORS.edge, undefined, "ns").mesh(tiles, "splash-door");
   shut.visible = false; goal.add(shut);
 
@@ -194,7 +201,7 @@ export function createPool(scene) {
   clock("0:15", "NEXT ROUND");
 
   // ---- The camera screen ----
-  const target = new THREE.WebGLRenderTarget(768, 410, { samples: 2 }), eye = new THREE.PerspectiveCamera(58, SCREEN.w / SCREEN.h, 0.1, 110), eyeAt = V(), eyeLook = V();
+  const target = new THREE.WebGLRenderTarget(768, 410, { samples: 2 }), eye = new THREE.PerspectiveCamera(58, SCREEN.w / SCREEN.h, 0.1, 170), eyeAt = V(), eyeLook = V();
   target.texture.colorSpace = THREE.SRGBColorSpace;
   const off = document.createElement("canvas"); off.width = 384; off.height = 205;
   { const c = off.getContext("2d"); c.fillStyle = "#0a1116"; c.fillRect(0, 0, 384, 205); for (let y = 0; y < 205; y += 3) { c.fillStyle = `rgba(150,200,225,${0.03 + Math.random() * 0.05})`; c.fillRect(0, y, 384, 1); } c.textAlign = "center"; c.fillStyle = "#8fc9e8"; c.font = "bold 30px 'Courier New', monospace"; c.fillText("CAMERA", 192, 92); c.font = "bold 17px 'Courier New', monospace"; c.fillStyle = "#5f8aa3"; c.fillText("NOBODY IS OUT THERE", 192, 124); }
@@ -207,7 +214,7 @@ export function createPool(scene) {
     if (!focus) { screen.material.map = offMap; following = ""; return; }
     const { at } = focus, cut = following !== focus.id || eyeLook.distanceTo(at) > 6, k = cut ? 1 : 1 - Math.exp(-dt * 4);
     following = focus.id;
-    const x = Math.min(HALL.x[1] - 1, Math.max(HALL.x[0] + 1, at.x + (at.x > 114 ? -1.3 : 1.3)));
+    const x = Math.min(HALL.x[1] - 1, Math.max(HALL.x[0] + 1, at.x + (at.x > MID ? -1.3 : 1.3)));
     eyeLook.lerp(V(at.x, at.y - 0.1, at.z - 0.8), k); eyeAt.lerp(V(x, Math.max(at.y + 1.5, waterLevel() + 0.6), Math.min(HALL.z[1] - 0.6, at.z + 3.3)), k);
     if ((rest -= dt) > 0) return;
     rest = 1 / FPS;
@@ -224,25 +231,27 @@ export function createPool(scene) {
   surface.position.set((hx[0] + hx[1]) / 2, 0, (hz[0] + hz[1]) / 2); surface.renderOrder = 1; surface.name = "splash-water";
   wet.add(surface);
   const foam = (points, wide, parent = wet) => { const m = new THREE.Mesh(foamRing(points, wide), foamSkin); m.position.y = 0.012; m.renderOrder = 2; m.name = "splash-foam"; parent.add(m); return m; };
-  for (const [x, z] of PILLARS) foam(circle(x, z, PILLAR), 0.85);
+  for (const [x, z] of PILLARS) foam(circle(x, z, PILLAR), 1);
   hall.add(wet);
 
   // ---- Platforms: everything that stays is one mesh, each one that sinks has its own ----
   const boards = new THREE.Group(); hall.add(boards);
   let pieces = [];
-  function drawPlatform(t, { x, z, stays }, border, dy = 0) {
+  function drawPlatform(t, slab, border) {
+    const { stays, w, d } = slab, x = [0, w], z = [0, d], from = t.position.length / 3, dy = 0;
     const y = [PLATFORM.TOP - PLATFORM.THICK + dy, PLATFORM.TOP + dy], W = 0.34, top = (p) => 0.93 + 0.1 * near(Math.min(p.x - x[0], x[1] - p.x, p.z - z[0], z[1] - p.z), 0.8, 0.5);
     t.box(x, y, z, BIG, COLORS.mintside, (p) => (p.y > y[0] + 0.1 ? 1 : 0.6), "nsew"); t.quad(V(x[0], y[1], z[1]), V(x[1] - x[0]), V(0, 0, z[0] - z[1]), BIG, COLORS.mint, top, 1);
-    if (!border || !stays) return;
+    if (!border || !stays) return t.put(from, slab);
     for (const [a, b] of [[x, [z[0], z[0] + W]], [x, [z[1] - W, z[1]]], [[x[0], x[0] + W], [z[0] + W, z[1] - W]], [[x[1] - W, x[1]], [z[0] + W, z[1] - W]]]) t.box(a, [y[1] - 0.2, y[1] + 0.022], b, SMALL, COLORS.border);
     for (const [a, b] of [[[x[0] - 0.02, x[1] + 0.02], [z[0] - 0.02, z[0]]], [[x[0] - 0.02, x[1] + 0.02], [z[1], z[1] + 0.02]], [[x[0] - 0.02, x[0]], z], [[x[1], x[1] + 0.02], z]]) t.box(a, [y[1] - 0.2, y[1] + 0.022], b, SMALL, COLORS.border);
+    return t.put(from, slab);
   }
   function setLevel(list, level) {
     for (const m of [...boards.children]) { m.traverse((o) => o.geometry?.dispose()); boards.remove(m); }
     for (const m of wet.children.filter((o) => o.userData.board)) { m.geometry.dispose(); wet.remove(m); }
     const still = new Tiles();
     pieces = list.map((p) => {
-      const ring = foam(around(p), 0.55); ring.userData.board = true;
+      const ring = foam(around({ x: [0, p.w], z: [0, p.d] }).map(({ x, z, nx, nz }) => ({ ...toWorld(p, x - p.w / 2, z - p.d / 2), nx: nx * p.turn.c + nz * p.turn.s, nz: nz * p.turn.c - nx * p.turn.s })), 0.65); ring.userData.board = true;
       if (p.stays) { drawPlatform(still, p, level > 1); return { ring, mesh: null }; }
       const t = new Tiles(); drawPlatform(t, p, level > 1);
       const mesh = t.mesh(tiles, "splash-platform"); boards.add(mesh);

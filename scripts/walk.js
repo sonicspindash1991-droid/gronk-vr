@@ -96,7 +96,7 @@ export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
     vel.x += dx * k; vel.z += dz * k; vel.y = 0;
   } else {
     if (going) { // steer, but never lose or gain speed by it beyond running speed
-      const push = Math.min(WALK.AIR * (walk.numb > 0 ? 0.2 : 1) * dt, SPEED - (vel.x * wish.x + vel.z * wish.z));
+      const push = Math.min(WALK.AIR * (state.leap ?? 1) * (walk.numb > 0 ? 0.2 : 1) * dt, SPEED - (vel.x * wish.x + vel.z * wish.z));
       if (push > 0) {
         vel.x += wish.x * push; vel.z += wish.z * push;
         const now = Math.hypot(vel.x, vel.z), most = Math.max(speed, SPEED);
@@ -107,7 +107,7 @@ export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
   }
   if (walk.early > 0) {
     if (walk.late > 0) {
-      vel.y = WALK.JUMP * WALK.ARMS.JUMP[arms];
+      vel.y = WALK.JUMP * (state.leap ?? 1) * WALK.ARMS.JUMP[arms];
       news.jumped = true;
     } else {
       const wall = arms ? wallBeside(state.pos, boxes, balls) : null, into = wall ? vel.x * wall.n.x + vel.z * wall.n.z : 0;

@@ -27,7 +27,7 @@ import { labelTexture } from "./signs.js";
 import { KILL } from "./rictus_brain.js";
 import { packWounds, surface, unpackWounds, woundPlace } from "./damage.js";
 import { createDesktop } from "./desktop.js";
-import { createSplash } from "./splash.js";
+import { STRIDE, createSplash } from "./splash.js";
 import { createCountdown } from "./splash_view.js";
 import { BITE, heldAt } from "./undertow.js";
 var SMOOTH_TURN = Math.PI / 6; // radians per second for each step of TURN SPEED
@@ -67,7 +67,7 @@ async function createGame(container, options) {
   const playGateSounds = createGateSounds();
   const playGlassSound = createGlassSounds();
   gates.gates.forEach((g, i) => { g.mesh = gateMeshes[i]; });
-  const camera = new THREE3.PerspectiveCamera(65, container.clientWidth / Math.max(1, container.clientHeight), 0.08, 100);
+  const camera = new THREE3.PerspectiveCamera(65, container.clientWidth / Math.max(1, container.clientHeight), 0.08, 170);
   const rig = new THREE3.Group;
   rig.add(camera);
   scene.add(rig);
@@ -496,6 +496,11 @@ async function createGame(container, options) {
     toStart();
   }
   const home = () => spot ?? PLACES[place].spawn;
+  // How fast I run and how hard I jump. The platforms of DON'T SPLASH lie far apart, so everybody there gets longer jumps.
+  function stride() {
+    const far = place === "splash";
+    state.fast = form === "rictus" ? RICTUS_FAST : far ? STRIDE.RUN : 1; state.leap = far ? STRIDE.LEAP : 1;
+  }
   // Become a gronk or Rictus.
   function setForm(what) {
     if (form === what) return;
@@ -505,7 +510,7 @@ async function createGame(container, options) {
     scene.remove(player.group);
     player = bodies[what];
     scene.add(player.group);
-    state.size = what === "rictus" ? BIG : 1; state.fast = what === "rictus" ? RICTUS_FAST : 1;
+    state.size = what === "rictus" ? BIG : 1; stride();
     resetHands(state);
     lastHead && (state.pos.x += lastHead.x * (before - state.size), state.pos.z += lastHead.z * (before - state.size)); // stay on the same spot in the room
     net.setForm(what);
@@ -535,6 +540,7 @@ async function createGame(container, options) {
     applyAtmosphere(scene, to);
     if (arrived) { seeSwimmers(); splash.enter(); }
     if (to !== "sandbox") setForm("gronk");
+    stride();
   }
   const ACTIONS = { splash: () => travel("splash"), sandbox: () => travel("sandbox"), main: () => travel("main"), "spawn-blue": () => objects.spawn("blue"), "spawn-red": () => objects.spawn("red"), "be-gronk": () => setForm("gronk"), "be-rictus": () => setForm("rictus") };
   // Words in front of the eyes for a moment, in VR and on a PC.

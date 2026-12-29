@@ -33,12 +33,17 @@ function createPlayer(spawn) {
     grounded: false,
     arms: 2,   // how many it still has: Rictus can pull them off (pvp.js)
     size: 1,   // how big the body is: 1 = a gronk, more for Rictus (rictus.js)
-    fast: 1    // how fast it runs on a PC. In VR a bigger body has longer arms, which makes it faster by itself
+    fast: 1,   // how fast it runs on a PC. In VR a bigger body has longer arms, which makes it faster by itself
+    leap: 1    // how much harder it jumps: more than 1 on maps with long jumps (DON'T SPLASH)
   };
 }
 function closestOnBox(p, b) {
   const c = b.centre, h = b.half;
   const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z;
+  if (b.turn) { // a level box turned around the Y axis (the platforms of DON'T SPLASH). turn: { c, s }, the cosine and sine of the angle
+    const { c: tc, s: ts } = b.turn, tx = clamp(dx * tc - dz * ts, -h.x, h.x), tz = clamp(dx * ts + dz * tc, -h.z, h.z);
+    return v(c.x + tx * tc + tz * ts, c.y + clamp(dy, -h.y, h.y), c.z - tx * ts + tz * tc);
+  }
   if (b.cos === undefined)
     return v(c.x + clamp(dx, -h.x, h.x), c.y + clamp(dy, -h.y, h.y), c.z + clamp(dz, -h.z, h.z));
   // Work in the slab's own frame (a box turned around the X axis by pitch).
@@ -62,7 +67,9 @@ function depenetrate(p, r, boxes) {
     let moved = false;
     for (const b of boxes) {
       const c = b.centre, h = b.half;
-      const dx = pos.x - c.x, dy = pos.y - c.y, dz = pos.z - c.z;
+      let dx = pos.x - c.x, dy = pos.y - c.y, dz = pos.z - c.z;
+      const turn = b.turn;
+      if (turn) [dx, dz] = [dx * turn.c - dz * turn.s, dx * turn.s + dz * turn.c];
       const rotated = b.cos !== undefined;
       const cs = rotated ? b.cos : 1, sn = rotated ? b.sin : 0;
       const lx = dx;
@@ -93,7 +100,7 @@ function depenetrate(p, r, boxes) {
         push = best[0] + r + 0.00001;
       }
       // Turn the local normal and push back into world space.
-      const wnx = nx, wny = ny * cs - nz * sn, wnz = ny * sn + nz * cs;
+      const tz = ny * sn + nz * cs, wnx = turn ? nx * turn.c + tz * turn.s : nx, wny = ny * cs - nz * sn, wnz = turn ? tz * turn.c - nx * turn.s : tz;
       pos = add(pos, scale(v(wnx, wny, wnz), push));
       normals.push(v(wnx, wny, wnz));
       moved = true;
@@ -216,10 +223,11 @@ function stepPlayer(state, input, boxes, rawDt, spawn) {
     state.wasTouching = true;
   } else {
     if (state.wasTouching) {
-      let launch = scale(average(state.history), TUNING.JUMP_MULTIPLIER);
+      const leap = state.leap ?? 1, most = TUNING.MAX_JUMP_SPEED * leap;
+      let launch = scale(average(state.history), TUNING.JUMP_MULTIPLIER * (0.6 + 0.4 * leap));
       const speed = len(launch);
-      if (speed > TUNING.MAX_JUMP_SPEED)
-        launch = scale(launch, TUNING.MAX_JUMP_SPEED / speed);
+      if (speed > most)
+        launch = scale(launch, most / speed);
       if (speed > 0.4)
         state.vel = launch;
       state.history = [];

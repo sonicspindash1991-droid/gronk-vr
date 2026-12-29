@@ -215,8 +215,10 @@ export function createNav(home, forbidden = () => false) {
     let best = null;
     for (const box of boxes) {
       const { centre: c, half: h } = box, tilted = box.cos !== undefined, cs = tilted ? box.cos : 1, sn = tilted ? box.sin : 0;
-      const oy = a.y - c.y, oz = a.z - c.z, dy = b.y - a.y, dz = b.z - a.z;
-      const o = [a.x - c.x, oy * cs + oz * sn, oz * cs - oy * sn], d = [b.x - a.x, dy * cs + dz * sn, dz * cs - dy * sn], half = [h.x, h.y, h.z];
+      const oy = a.y - c.y, dy = b.y - a.y, turn = box.turn;
+      let ox = a.x - c.x, oz = a.z - c.z, dx = b.x - a.x, dz = b.z - a.z;
+      if (turn) [ox, oz, dx, dz] = [ox * turn.c - oz * turn.s, ox * turn.s + oz * turn.c, dx * turn.c - dz * turn.s, dx * turn.s + dz * turn.c];
+      const o = [ox, oy * cs + oz * sn, oz * cs - oy * sn], d = [dx, dy * cs + dz * sn, dz * cs - dy * sn], half = [h.x, h.y, h.z];
       let near = 0, far = best ? best.t : 1, axis = -1, miss = false;
       for (let i = 0; i < 3 && !miss; i++) {
         if (Math.abs(d[i]) < 1e-9) { miss = Math.abs(o[i]) > half[i]; continue; }

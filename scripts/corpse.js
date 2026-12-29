@@ -112,7 +112,7 @@ class Piece {
   }
   // ropes: the arms it hangs by, arms: where those are held, see solve(): [{ palm, u } or null, ...].
   step(ropes = null, arms = ropes) {
-    const g = GRAVITY * STEP * STEP, fall = (p, heavy = 1) => { a.subVectors(p.now, p.old).multiplyScalar(0.996); const most = (this.thrown ? 22 : 12) * STEP; if (a.length() > most) a.setLength(most); p.old.copy(p.now); p.now.add(a); p.now.y -= g * heavy;
+    const g = GRAVITY * STEP * STEP, fall = (p, heavy = 1) => { a.subVectors(p.now, p.old).multiplyScalar(0.996); const most = (this.thrown ? 28 : 12) * STEP; if (a.length() > most) a.setLength(most); p.old.copy(p.now); p.now.add(a); p.now.y -= g * heavy;
       const deep = waterAt(p.now.x, p.now.z) - p.now.y; // it floats
       if (deep > 0) { p.now.y += g * heavy * Math.min(1.9, 0.4 + deep * 9); p.old.lerp(p.now, 0.045); } };
     this.points.forEach((p, i) => fall(p, ropes ? [0.8, 0.8, 1.9, 0.3][i] : 1)); // hanging by an arm, the hips are the heavy end

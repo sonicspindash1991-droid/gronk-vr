@@ -20,8 +20,8 @@ export const BITE = {
   END: 2.75,     // the player who was caught is back in the lobby
   GONE: 3.3      // she is under water again
 };
-export const SWIM = { SPEED: 24, SHORTEST: 0.55, LONGEST: 1.7, DEEP: 1.0, LURK: 2.1 }; // metres per second; seconds an approach takes; how deep her eyes are; speed while nobody is in the water
-const THROW_SPEED = [11.5, 20];         // how fast she throws: a wall far away needs more
+export const SWIM = { SPEED: 24, SHORTEST: 0.55, LONGEST: 1.8, DEEP: 1.0, LURK: 2.1 }; // metres per second; seconds an approach takes; how deep her eyes are; speed while nobody is in the water
+const THROW_SPEED = [11.5, 25];         // how fast she throws: a wall far away needs more
 const APART = 1.02;                    // from her middle to where the gronk fell in
 
 // Returns her model, or null when it could not be loaded: the game can do without it.
@@ -64,7 +64,7 @@ export function heldAt(attack, t, out = { pos: V(), quat: new THREE.Quaternion()
   return out;
 }
 // How fast it flies when she lets go. far: metres to the wall.
-export function throwOf({ out }, far) { const speed = Math.min(THROW_SPEED[1], Math.max(THROW_SPEED[0], far / 1.05)); return { x: out.x * speed, y: Math.min(9, 5.9 * (far / speed) + 0.9 + 0.22 * Math.max(0, far - 12)), z: out.z * speed }; }
+export function throwOf({ out }, far) { const speed = Math.min(THROW_SPEED[1], Math.max(THROW_SPEED[0], far / 1.05)); return { x: out.x * speed, y: Math.min(10, 5.9 * (far / speed) + 0.9 + 0.22 * Math.max(0, far - 12)), z: out.z * speed }; }
 
 // ================= Her body =================
 export class Undertow {
