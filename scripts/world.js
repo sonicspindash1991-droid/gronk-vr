@@ -383,12 +383,14 @@ function buildShadows(scene, batches) {
   }
 }
 function buildShafts(scene, batches) {
-  if (!SHAFTS.length) return;
-  const parts = SHAFTS.map(({ x, y, z, color, top, wide, high }) => {
+  const zones = new Map();
+  for (const { x, y, z, color, top, wide, high } of SHAFTS) {
     const g = new THREE.CylinderGeometry(top, wide, high, 28, 1, true), tint = new THREE.Color(color), n = g.getAttribute("position").count;
     g.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: n }, () => tint.toArray()).flat(), 3));
-    return g.translate(x, y - high / 2, z);
-  });
+    const zone = batches.zone(x, y, z);
+    if (!zones.has(zone)) zones.set(zone, []);
+    zones.get(zone).push(g.translate(x, y - high / 2, z));
+  }
   const material = new THREE.ShaderMaterial({
     name: "light-shaft", transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     vertexShader: `attribute vec3 color; varying vec3 vColor, vNormalAt, vEye; varying float vHigh;
@@ -397,9 +399,11 @@ function buildShafts(scene, batches) {
       void main() { float face = abs(dot(normalize(vNormalAt), normalize(vEye))), near = smoothstep(0.4, 2.2, length(vEye)); // no hard edge, and nothing right in front of the eyes
         gl_FragColor = vec4(vColor * 0.115 * face * face * vHigh * vHigh * near, 1.0); }`
   });
-  const mesh = new THREE.Mesh(mergeGeometries(parts), material);
-  mesh.name = "light-shafts"; mesh.userData.zone = batches.zone(SHAFTS[0].x, SHAFTS[0].y, SHAFTS[0].z); mesh.renderOrder = 5; mesh.matrixAutoUpdate = false;
-  scene.add(mesh);
+  for (const [zone, parts] of zones) {
+    const mesh = new THREE.Mesh(mergeGeometries(parts), material);
+    mesh.name = `light-shafts-${zone}`; mesh.userData.zone = zone; mesh.renderOrder = 5; mesh.matrixAutoUpdate = false;
+    scene.add(mesh);
+  }
 }
 
 // ---- Signs, podium holograms, glass ----

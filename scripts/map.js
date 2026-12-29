@@ -10,7 +10,8 @@
 //           |    | |     lower room        |        3 m lower: a container, walkways, a ramp up to them
 //   hall ---+    +--------- door ----------+
 //    |  \________ service passage __/
-//   storage
+//   storage       |
+//             pump room                     a hallway south from the passage leads to it
 //
 // - ROOMS hollow air out of solid rock; fill() puts rock back. Keep numbers on a 0.25 m grid.
 // - prop(...) places a model from models/, crate(...) a wooden crate, pipe(...) a pipe run.
@@ -86,6 +87,10 @@ room("hall", [-41.5, -41], [FLOOR, -0.25], [11.5, 14.5], cold);
 room("hall", [-50, -41.5], [FLOOR, 1.25], [10.5, 26], cold, { ambient: [0.2, 0.225, 0.26], ...boards });
 // Service passage from the hall to the lower room's gate.
 room("passage", [-25, 0], [FLOOR, -0.25], [24.25, 27.25], cold, { ambient: [0.2, 0.215, 0.235], ...boards });
+// Hallway off the service passage, in the wall across from the gate, and the pump room at its end.
+room("annex", [-18.75, -15.75], [FLOOR, -1], [27.25, 27.75], cold);
+room("annex", [-18.75, -15.75], [FLOOR, -0.5], [27.75, 36], cold, { ambient: [0.2, 0.215, 0.235], ...boards });
+room("pump", [-24, -11.5], [FLOOR, 2], [36, 46], cold, { ambient: [0.18, 0.19, 0.2], ...boards });
 // Lower room, behind the lobby window.
 room("bay", [-11.5, 10], [FLOOR, 5], [13, 23], cold, { ambient: [0.172, 0.18, 0.19], ...boards });
 
@@ -112,9 +117,10 @@ export const LEVEL = carve(ROOMS);
 // Moved a wall or added an opening? Check this list, or part of the map may be missing from view.
 export const VIEWS = {
   lobby: ["lobby", "fan", "game", "bay", "corridor", "doorway", "passage"], game: ["game", "lobby", "fan", "bay", "corridor", "doorway", "passage"],
-  fan: ["fan", "lobby", "game", "bay", "corridor", "doorway"], bay: ["bay", "lobby", "fan", "game", "doorway", "passage"],
-  corridor: ["corridor", "fan", "lobby", "game", "hall", "passage"], hall: ["hall", "corridor", "passage", "doorway"],
-  passage: ["passage", "hall", "doorway", "bay", "lobby", "game"], doorway: ["doorway", "passage", "hall", "bay", "lobby", "game"],
+  fan: ["fan", "lobby", "game", "bay", "corridor", "doorway"], bay: ["bay", "lobby", "fan", "game", "doorway", "passage", "annex"],
+  corridor: ["corridor", "fan", "lobby", "game", "hall", "passage"], hall: ["hall", "corridor", "passage", "doorway", "annex"],
+  passage: ["passage", "hall", "doorway", "bay", "lobby", "game", "annex", "pump"], doorway: ["doorway", "passage", "hall", "bay", "lobby", "game", "annex"],
+  annex: ["annex", "pump", "passage", "hall", "doorway", "bay"], pump: ["pump", "annex", "passage"],
   sandbox: ["sandbox"], splash: ["splash"]
 };
 
@@ -388,10 +394,29 @@ crate(-49.2, FLOOR, 12.0, 1.0, 5); barrel(-48.1, FLOOR, 11.2, "rust"); barrel(-4
 
 // ================= Service passage =================
 for (const x of [-21.5, -14.5, -7.5]) panel(x, -0.25, 25.75, 2.6, true);
-pipe([[-24.5, -0.25, 26.95], [-24.5, -0.75, 26.95], [0, -0.75, 26.95]], 0.17, "rust", { wall: [0, 0, 1], reach: 0.3, spacing: 4.1 });
+pipe([[-24.5, -0.25, 26.95], [-24.5, -0.6, 26.95], [0, -0.6, 26.95]], 0.17, "rust", { wall: [0, 0, 1], reach: 0.3, spacing: 4.1 });
 prop("pallet", -18.6, FLOOR, 24.95, 0); crate(-18.6, FLOOR + 0.15, 24.95, 0.8, -6);
 crate(-11.2, FLOOR, 26.6, 0.9, 7); barrel(-10.2, FLOOR, 26.7, "bluepaint");
 crate(-0.6, FLOOR, 26.6, 1.0, -4); barrel(-0.45, FLOOR, 25.4, "redpaint"); barrel(-0.5, FLOOR, 24.7, "rust");
+
+// ================= Pump room, and the hallway to it =================
+for (const s of [-1, 1]) block([-17.25 + s * 1.46, -2.02, 27.24], [0.08, 1.96, 0.1], "dark", false); // steel around the opening
+block([-17.25, -1.04, 27.24], [3.0, 0.08, 0.1], "dark", false);
+stripes([-17.25, FLOOR + 0.006, 27.5], [3.0, 0.012, 0.34]);
+for (const z of [30, 34]) panel(-17.25, -0.5, z, 2.4, true, 90);
+for (const x of [-21, -14.5]) { // two lamps hang low over the middle; the corners stay dim
+  prop("hall_lamp", x, -0.3, 40.5, 0);
+  glow(x, -0.5, 40.5, WARM_LIGHT, 13, 11, [0.8, 0.8], 0.85);
+  SHAFTS.push({ x, y: -0.38, z: 40.5, color: WARM_LIGHT, top: 0.62, wide: 1.4, high: 2.4 });
+}
+for (const x of [-21.6, -18.9]) { // the tanks, each with a pipe up to the ceiling
+  prop("tank", x, FLOOR, 44.5, 180);
+  pipe([[x, FLOOR + 2.68, 44.5], [x, 2, 44.5]], 0.17, "greenpaint", { spacing: 1.6 });
+}
+pipe([[-23.55, 0.9, 36], [-23.55, 0.9, 46]], 0.32, "rust", { wall: [-1, 0, 0], reach: 0.45, spacing: 3.4 });
+stockedRack(-12.05, FLOOR, 43.6, -90, 2);
+prop("pallet", -13.2, FLOOR, 37.2, 4); crate(-13.2, FLOOR + 0.15, 37.2, 0.95, 7);
+barrel(-22.9, FLOOR, 37.0, "yellowpaint"); barrel(-23.2, FLOOR, 37.75, "bluepaint", 40);
 
 // ================= Lower room =================
 for (const [x, z, power] of [[-7.6, 15.6, 6], [-1, 15.6, 7], [6.4, 15.6, 6], [-4.4, 20.2, 6], [6.4, 20.2, 6]]) panel(x, 5, z, power, true);
