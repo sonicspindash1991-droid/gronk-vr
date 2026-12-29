@@ -15,6 +15,14 @@ var TUNING = {
   HAND_TELEPORT: 1.5,
   FALL_LIMIT: -15
 };
+// In water (state.sea = how high its surface is; undefined = no water here).
+var WATER = {
+  FLOAT: 0.34,       // how deep the bottom of a body hangs in the water when it floats
+  DRAG: 2.2,         // how fast the water slows you down
+  STROKE: 9,         // VR: how much a hand that sweeps through the water pushes you the other way
+  UP: 5.4,           // the fastest you can shoot up out of the water that way, in metres per second
+  ALONG: 3.6         // and the fastest you can swim
+};
 var v = (x = 0, y = 0, z = 0) => ({ x, y, z });
 var add = (a, b) => v(a.x + b.x, a.y + b.y, a.z + b.z);
 var sub = (a, b) => v(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -34,7 +42,7 @@ function createPlayer(spawn) {
     arms: 2,   // how many it still has: Rictus can pull them off (pvp.js)
     size: 1,   // how big the body is: 1 = a gronk, more for Rictus (rictus.js)
     fast: 1,   // how fast it runs on a PC. In VR a bigger body has longer arms, which makes it faster by itself
-    leap: 1    // how much harder it jumps: more than 1 on maps with long jumps (DON'T SPLASH)
+    sea: undefined // how high the water is where it is, see WATER
   };
 }
 function closestOnBox(p, b) {
@@ -167,10 +175,31 @@ function resetHands(state) {
     hand.touching = false;
   }
 }
+// How deep the bottom of the body is in the water; 0 or less = dry.
+const depthOf = (state, headY) => (state.sea === undefined ? -Infinity : state.sea - (state.pos.y + headY - (TUNING.TORSO_DROP + TUNING.TORSO_RADIUS) * (state.size ?? 1)));
+// VR: the water carries you, slows you down, and hands that sweep through it push you along. Pushing down hard throws you out of it.
+function paddle(state, input, dt) {
+  const deep = depthOf(state, input.head.y), wet = deep > 0.02;
+  if (wet) {
+    state.vel.y += TUNING.GRAVITY * Math.min(2, deep / WATER.FLOAT) * dt;
+    state.vel = scale(state.vel, Math.exp(-WATER.DRAG * dt));
+  }
+  for (let i = 0; i < 2; i++) {
+    const hand = state.hands[i], local = input.hands[i] ?? null, before = hand.local;
+    hand.local = local && { ...local };
+    if (!wet || !local || !before || !hand.init || hand.touching || state.pos.y + local.y > state.sea + 0.03) continue;
+    const move = scale(sub(local, before), 1 / dt);
+    if (len(move) > 12) continue; // the controller jumped
+    const push = scale(v(-move.x * 0.7, move.y < 0 ? -move.y : -move.y * 0.15, -move.z * 0.7), 0.5 * WATER.STROKE * dt), { x, y, z } = add(state.vel, push);
+    const flat = Math.hypot(x, z), most = Math.max(WATER.ALONG, Math.hypot(state.vel.x, state.vel.z)), k = flat > most ? most / flat : 1;
+    state.vel = v(x * k, push.y > 0 ? Math.min(y, Math.max(WATER.UP, state.vel.y)) : y, z * k);
+  }
+}
 function stepPlayer(state, input, boxes, rawDt, spawn) {
   const dt = Math.min(Math.max(rawDt, 0.0001), 0.05);
   const start = state.pos, size = state.size ?? 1;
   state.vel.y -= TUNING.GRAVITY * dt;
+  paddle(state, input, dt);
   const tentative = add(start, scale(state.vel, dt));
   let offset = v();
   let hits = 0;
@@ -223,11 +252,10 @@ function stepPlayer(state, input, boxes, rawDt, spawn) {
     state.wasTouching = true;
   } else {
     if (state.wasTouching) {
-      const leap = state.leap ?? 1, most = TUNING.MAX_JUMP_SPEED * leap;
-      let launch = scale(average(state.history), TUNING.JUMP_MULTIPLIER * (0.6 + 0.4 * leap));
+      let launch = scale(average(state.history), TUNING.JUMP_MULTIPLIER);
       const speed = len(launch);
-      if (speed > most)
-        launch = scale(launch, most / speed);
+      if (speed > TUNING.MAX_JUMP_SPEED)
+        launch = scale(launch, TUNING.MAX_JUMP_SPEED / speed);
       if (speed > 0.4)
         state.vel = launch;
       state.history = [];
@@ -245,4 +273,4 @@ function stepPlayer(state, input, boxes, rawDt, spawn) {
 }
 
 
-export { TUNING, closestOnBox, createPlayer, depenetrate, overlaps, respawn, resetHands, stepPlayer, sweep };
+export { TUNING, WATER, closestOnBox, createPlayer, depenetrate, overlaps, respawn, resetHands, stepPlayer, sweep };

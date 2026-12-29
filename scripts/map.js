@@ -128,6 +128,8 @@ export const PODIUMS = [];
 export const STATUES = [];     // { who: "gronk" or "rictus", x, y, z, yaw, size, color, lean }
 export const BUTTONS = [];     // red buttons: { id, x, y, z, yaw (which way it faces), words, prompt }: see buttons.js
 export const RAMPS = [];
+export const SHAFTS = [];      // light you can see in the air under a hanging lamp: { x, y, z, color, top: radius at the lamp, wide: radius at the other end, high }
+export const SHADOWS = [];     // soft dark edges where something stands on a floor: { x, y, z, w, d, yaw }
 export const GATES = [];
 export const GLASS = [];       // breakable window panes: see glass.js
 const solids = LEVEL.boxes.map((b) => ({ ...b }));   // collision: { centre, size, pitch, kind }. kind = which footstep it makes: metal, wood, quiet or nothing (concrete)
@@ -167,7 +169,8 @@ const SHAPES = {
 const KINDS = { keyboard: undefined, computer: undefined, pallet: "wood" }; // other models sound like metal
 // Place a model. yaw is in degrees: 0 faces south (+z), 90 east, 180 north, -90 west.
 export function prop(model, x, y, z, yaw = 0, options = {}) {
-  const scale = options.scale ?? 1;
+  const scale = options.scale ?? 1, low = (options.shape ?? SHAPES[model]).filter(([, cy, , , sy]) => (cy - sy / 2) * scale < 0.35);
+  if (low.length) { const [w, d] = [0, 2].map((k) => 2 * scale * Math.max(...low.map((s) => Math.abs(s[k]) + s[k + 3] / 2))); shadow(x, y - (options.tilt ? 0.32 * scale : 0), z, w, d, rad(yaw)); }
   PROPS.push({ model, pos: [x, y, z], yaw: rad(yaw), scale, paint: options.paint, tilt: options.tilt });
   const c = Math.cos(rad(yaw)), s = Math.sin(rad(yaw));
   for (const [cx, cy, cz, sx, sy, sz] of options.shape ?? SHAPES[model]) {
@@ -175,8 +178,10 @@ export function prop(model, x, y, z, yaw = 0, options = {}) {
       [(Math.abs(c) * sx + Math.abs(s) * sz) * scale, sy * scale, (Math.abs(s) * sx + Math.abs(c) * sz) * scale], { kind: model in KINDS ? KINDS[model] : "metal", shade: true });
   }
 }
+function shadow(x, y, z, w, d, yaw) { if ([0, LOFT, FLOOR, DOCK].some((v) => Math.abs(v - y) < 0.01)) SHADOWS.push({ x, y, z, w, d, yaw }); }
 // A wooden crate. y = the height it stands on.
 export function crate(x, y, z, size = 0.8, yaw = 0) {
+  shadow(x, y, z, size, size, rad(yaw));
   PROPS.push({ model: "crate", pos: [x, y + size / 2, z], yaw: rad(yaw), scale: size });
   solid([x, y + size / 2, z], [size, size, size], { kind: "wood", shade: true });
 }
@@ -206,14 +211,15 @@ function pipe(path, radius, material, options = {}) {
   }
 }
 // ---- Lights ----
-const WARM_LIGHT = "#ffdcab", COOL_LIGHT = "#d9e7ff", LANTERN = "#ffac50";
-export function glow(x, y, z, color, power, range = 6, size = null) {
-  LIGHTS.push({ x, y, z, color: linear(color), power, range, size });
+const WARM_LIGHT = "#fff0dc", COOL_LIGHT = "#dbe9ff", LANTERN = "#ffac50";
+// down: 0 = shines to all sides, 1 = only straight down, like a lamp with a hood.
+export function glow(x, y, z, color, power, range = 6, size = null, down = 0) {
+  LIGHTS.push({ x, y, z, color: linear(color), power, range, size, down });
 }
 // A rectangular ceiling panel. y = ceiling height.
 function panel(x, y, z, power, cool = false, yaw = 0) {
   prop("ceiling_light", x, y, z, yaw, { paint: cool ? "light" : "light_warm" });
-  glow(x, y - 0.3, z, cool ? COOL_LIGHT : WARM_LIGHT, power, 11, yaw ? [0.8, 1.2] : [1.2, 0.8]);
+  glow(x, y - 0.3, z, cool ? COOL_LIGHT : WARM_LIGHT, power * 2.3, 13, yaw ? [0.8, 1.2] : [1.2, 0.8], 0.82);
 }
 const OUT = { "+z": [0, 1, 0], "-z": [0, -1, 180], "+x": [1, 0, 90], "-x": [-1, 0, -90] }; // which way a wall faces
 function wallLantern(face, x, y, z, power = 2.6) {
@@ -341,7 +347,7 @@ prop("chest", 4.35, 0, -12.0, 3); crate(6.2, 0, -11.95, 0.9, -6); crate(7.15, 0,
 prop("chest", -4.95, 0, -9.6, 90); prop("chest", -4.6, 0, -11.7, 0); prop("chest", -4.6, 0.72, -11.75, 4, { scale: 0.85 });
 crate(-4.9, 0, -1.15, 1.0, 4); crate(-3.95, 0, -1.02, 0.8, -8);
 pipe([[-5.08, 5.1, -12.5], [-5.08, 5.1, -0.5]], 0.34, "rust", { wall: [-1, 0, 0], reach: 0.42, spacing: 3.6 });
-glow(1.5, 6.2, -5.5, "#dfe4ee", 3.2, 12, [3, 3]);
+glow(1.5, 6.2, -5.5, "#e6eaf2", 9, 14, [3, 3]);
 
 // ================= Corridor: ramp, right turn, loading dock =================
 ramp([-18.5, -15.5], 8.5, 0, 15.5, DOCK);
@@ -381,7 +387,7 @@ crate(-48.9, FLOOR, 24.9, 1.0, 6); crate(-48.8, FLOOR, 23.7, 0.8, -8); crate(-48
 crate(-49.2, FLOOR, 12.0, 1.0, 5); barrel(-48.1, FLOOR, 11.2, "rust"); barrel(-49.3, FLOOR, 13.2, "yellowpaint");
 
 // ================= Service passage =================
-for (const x of [-21.5, -14.5, -7.5]) panel(x, -0.25, 25.75, 1.9, true);
+for (const x of [-21.5, -14.5, -7.5]) panel(x, -0.25, 25.75, 2.6, true);
 pipe([[-24.5, -0.25, 26.95], [-24.5, -0.75, 26.95], [0, -0.75, 26.95]], 0.17, "rust", { wall: [0, 0, 1], reach: 0.3, spacing: 4.1 });
 prop("pallet", -18.6, FLOOR, 24.95, 0); crate(-18.6, FLOOR + 0.15, 24.95, 0.8, -6);
 crate(-11.2, FLOOR, 26.6, 0.9, 7); barrel(-10.2, FLOOR, 26.7, "bluepaint");
@@ -429,10 +435,11 @@ for (const [y, shift] of [[-0.425, 0], [-0.285, 0.21]]) stripes([-2, y, 22.985],
 // Lights: hall lamps that hang low, and small panels in the ceiling.
 for (const x of [35, 43, 51]) for (const z of [-1, 7.5, 15.5, 24]) {
   prop("hall_lamp", x, 4.7, z, 0);
-  glow(x, 4.5, z, WARM_LIGHT, 8.2, 11, [0.8, 0.8]);
+  glow(x, 4.5, z, WARM_LIGHT, 33, 13, [0.8, 0.8], 0.93);
+  SHAFTS.push({ x, y: 4.62, z, color: WARM_LIGHT, top: 0.62, wide: 1.75, high: 3.4 });
 }
 for (const x of [39, 47]) for (const z of [3, 11.5, 20]) prop("ceiling_light", x, SB.top, z, 90, { paint: "light_warm" });
-for (const x of [39, 47]) glow(x, SB.top - 0.3, 11.5, WARM_LIGHT, 6, 12, [1.2, 1.2]);
+for (const x of [39, 47]) glow(x, SB.top - 0.3, 11.5, WARM_LIGHT, 5, 12, [1.2, 1.2]);
 // Steel under the ceiling.
 for (const z of [-3.5, 1.2, 5.3, 9.6, 13.6, 17.8, 22, 26.6]) block([43, SB.top - 0.16, z], [26, 0.32, 0.16], "black", false);
 for (const x of [37, 49]) block([x, SB.top - 0.42, 12], [0.2, 0.24, 36], "black", false);

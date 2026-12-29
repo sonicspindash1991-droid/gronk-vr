@@ -129,12 +129,22 @@ export class Undertow {
     }
     this.body.setPose(pose);
   }
-  start(attack) { this.attack = attack; this.time = 0; }
+  start(attack) { this.attack = attack; this.time = 0; this.prey = null; }
+  // Goes after somebody who swims. prey: { at: { x, z } where she is, near: 0 to 1, how close to catching them }, moved by splash.js; null = lets go.
+  follow(prey) { this.prey = prey; if (prey) this.at.set(prey.at.x, 0, prey.at.z); }
   // One frame. lurk: { x, z, yaw }, where she swims while there is nobody to catch, or null for a second one that is only here for an attack. level: the surface.
   // Returns what just happened: "up", "snap", "throw", "dive" or null.
   update(dt, lurk, level) {
     this.clock += dt;
-    const { attack } = this;
+    const { attack, prey } = this;
+    if (!attack && prey) {
+      const dx = prey.at.x - this.at.x, dz = prey.at.z - this.at.z;
+      if (Math.hypot(dx, dz) > 0.004) this.yaw += wrap(yawOf({ x: dx, z: dz }) - this.yaw) * (1 - Math.exp(-dt * 9));
+      this.at.set(prey.at.x, 0, prey.at.z); this.visible = true;
+      this.deep = lerp(this.deep ?? 2, 0.74, 1 - Math.exp(-dt * 5));
+      this.swim(this.yaw, level, this.deep, 0.85);
+      return null;
+    }
     if (!attack) {
       if (!lurk) { this.visible = false; return null; }
       const k = 1 - Math.exp(-dt * 1.6); // after an attack she drifts back to her round

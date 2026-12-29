@@ -1,6 +1,7 @@
 // DON'T SPLASH: ties everything together. The map is in splash_map.js, the rules in splash_round.js, the pictures in splash_view.js, Undertow in undertow.js.
 // The player who has been in the room longest, of those who are on this map, decides about the round. Whoever falls into the water says so themselves.
-// Messages: "round" (see pack() in splash_round.js), "round?" {} (somebody new asks how things are), "sink" { k: which level, i: platform }, "under" { x, z, y, f: where she was, o: which way she throws, a: seconds until she is there, d: metres to the wall }.
+// Falling in is not the end yet: Undertow comes, and whoever is back on something dry before she is there gets away.
+// Messages: "round" (see pack() in splash_round.js), "round?" {} (somebody new asks how things are), "sink" { k: which level, i: platform }, "swim" { f: where she comes from, t: seconds until she is there } or {} (got away), "under" { x, z, y, f: where she was, o: which way she throws, a: seconds until she is there, d: metres to the wall }.
 import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
 import { BITE, SWIM, Undertow, heldAt, throwOf } from "./undertow.js";
@@ -10,9 +11,9 @@ import { createPool } from "./splash_view.js";
 import { createBlood } from "./blood.js";
 
 export const SINK = { WAIT: 1, FALL: 2, BACK: 8, DEEP: 2.6 };  // seconds until a touched platform goes, how long it takes, seconds until it is back, metres
-export const STRIDE = { RUN: 1.5, LEAP: 1.35 };                  // how much faster you run (PC) and harder you jump on this map: a jump is about 9 m long and 2 m high
+export const HUNT = { SPEED: 11, LEAST: 2.8, MOST: 4.6, AGAIN: 1.6, ANGRY: 6, REST: 0.2, CATCH: 1.6 }; // you are in the water: metres per second she comes at, the least and most seconds that takes, the least when you got away less than ANGRY seconds ago, how long you have to stand on something dry until she gives up, and how close she has to be
 export const FLOOD = { RISE: 1.25, TIME: 2.6, LATE: 3.6 };       // time is over: how far the water comes up, in how many seconds, and when she takes whoever is still dry
-const TOUCH = 0.06;        // a body this deep in the water has fallen in
+const TOUCH = 0.06;        // a body this deep in the water is swimming
 const BODY = 0.56;         // from the eyes to the bottom of a gronk
 const MOST = 5;            // attacks at once
 const FARTHEST = 42;       // metres she swims to get to you, at most
@@ -31,12 +32,14 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
   let here = false, synced = false, left = null, since = 0, told = 0, built = "", level = [], mine = "", stray = 0, clock = 0, wake = 0, rise = 0, shut = 0, lastPhase = "idle", handAge = [1, 1], handWas = [1, 1], seen = null;
   const sinking = new Map();               // platform -> seconds since it was touched
   const attacks = new Map();               // player id -> attack
+  const hunts = new Map();                 // player id -> { at: where she is, time, whole: seconds until she has them, actor }
+  let rest = 0, escaped = -99;             // how long I have been on something dry, and when I last got away
   const course = new THREE.CatmullRomCurve3(LANES.map(([x, z]) => V(x, 0, z)), true), length = course.getLength(), spot = V(), way = V();
 
   function lurk() { const u = ((clock * SWIM.LURK) / length) % 1; course.getPointAt(u, spot); course.getTangentAt(u, way); return { x: spot.x, z: spot.z, yaw: Math.atan2(-way.x, -way.z) }; }
   function actor() {
     if (!model) return null;
-    let free = actors.find((a) => !a.attack);
+    let free = actors.find((a) => !a.attack && !a.prey);
     if (!free && actors.length < MOST) actors.push(free = new Undertow(model, scene));
     return free ?? null;
   }
@@ -87,9 +90,45 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
   }
 
   // ---- In the water ----
-  // I fell in. Everything about the attack is decided here, once.
+  const whereAbouts = (id) => (id === me.id ? me.head : others.get(id)?.here && quiet(id) < 3 ? others.get(id).pose.headPos : null);
+  // I touched the water: she is on her way.
+  function plunge() {
+    const { x, z } = me.head, main = actors[0], free = main && !main.attack && !main.prey && main.visible;
+    let from = free ? { x: main.at.x, z: main.at.z } : { x: x + (x > MID ? -12 : 12), z: z - 12 }, far = Math.hypot(x - from.x, z - from.z);
+    if (far > FARTHEST) { const k = FARTHEST / far; from = { x: x + (from.x - x) * k, z: z + (from.z - z) * k }; far = FARTHEST; } // from the other end of the hall she takes a short cut nobody sees
+    const t = Math.min(HUNT.MOST, Math.max(clock - escaped < HUNT.ANGRY ? HUNT.AGAIN : HUNT.LEAST, far / HUNT.SPEED)), short = (v) => Math.round(v * 100) / 100, data = { f: [short(from.x), short(from.z)], t: short(t) };
+    me.send("swim", data);
+    chase(me.id, data);
+    say("JUMP OUT!", "#ff5a48");
+  }
+  function chase(id, { f, t }) {
+    letGo(id);
+    if (attacks.has(id)) return;
+    const hunt = { at: { x: f[0], z: f[1] }, time: 0, whole: t, actor: actor() }, spot = whereAbouts(id);
+    hunts.set(id, hunt); hunt.actor?.follow(hunt);
+    if (spot) { view.splash(spot.x, spot.z, 0.7); sound("splash.wav", V(spot.x, waterLevel(), spot.z), { loud: 0.7, pitch: 1.05 + Math.random() * 0.1 }); }
+  }
+  function letGo(id) { const hunt = hunts.get(id); if (!hunt) return; hunt.actor?.follow(null); hunts.delete(id); }
+  function stepHunts(dt) {
+    for (const [id, hunt] of hunts) {
+      const spot = whereAbouts(id), left = hunt.whole - (hunt.time += dt);
+      if (!spot || left < -4) { letGo(id); continue; }
+      const dx = spot.x - hunt.at.x, dz = spot.z - hunt.at.z, far = Math.hypot(dx, dz), go = Math.min(Math.max(0, far - HUNT.CATCH), (far * dt) / Math.max(dt, left)); // always there just in time, wherever they swim
+      if (far > 0.01) { hunt.at.x += (dx / far) * go; hunt.at.z += (dz / far) * go; }
+      if ((wake -= dt) <= 0) { wake = 0.05; view.ripple(hunt.at.x, hunt.at.z, 0.9, 0.7); }
+    }
+  }
+  // Every frame while I am in the hall. deep: how deep I am in the water.
+  function swim(dt, deep) {
+    const hunt = hunts.get(me.id), wet = deep > TOUCH;
+    if (!hunt) { if (wet) { rest = 0; plunge(); } return; }
+    rest = wet || !(me.state.grounded || me.state.hands.some((h) => h.init && h.touching)) ? 0 : rest + dt; // only something dry to stand on counts, not a jump
+    if (rest > HUNT.REST) { letGo(me.id); escaped = clock; me.send("swim", {}); }
+    else if (wet && hunt.time >= hunt.whole) fall();
+  }
+  // She has me. Everything about the attack is decided here, once.
   function fall() {
-    const { head } = me, main = actors[0], y = round.now.phase === "flood" ? WATER.y + FLOOD.RISE : waterLevel(), at = { x: head.x, z: head.z };
+    const { head } = me, hunt = hunts.get(me.id), main = hunt ? { at: hunt.at, visible: true } : actors[0], y = round.now.phase === "flood" ? WATER.y + FLOOD.RISE : waterLevel(), at = { x: head.x, z: head.z };
     let from = main && !main.attack && main.visible ? { x: main.at.x, z: main.at.z } : { x: at.x + (at.x > MID ? -9 : 9), z: at.z - 9 }, far = Math.hypot(at.x - from.x, at.z - from.z);
     if (far < 2.5) { const k = 2.5 / (far || 1); from = far ? { x: at.x + (from.x - at.x) * k, z: at.z + (from.z - at.z) * k } : { x: at.x, z: at.z - 2.5 }; far = 2.5; }
     if (far > FARTHEST) { const k = FARTHEST / far; from = { x: at.x + (from.x - at.x) * k, z: at.z + (from.z - at.z) * k }; far = FARTHEST; } // from the other end of the hall she takes a short cut nobody sees
@@ -113,11 +152,13 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
   }
   function begin(id, { x, z, y, f, o, a, d }) {
     if (attacks.has(id)) return;
+    const chaser = hunts.get(id)?.actor;
+    letGo(id);
     round.out(id);
     const far = Math.hypot(x - f[0], z - f[1]) || 1, big = Math.hypot(...o) || 1;
     const attack = { id, x, z, y, from: { x: f[0], z: f[1] }, dir: { x: (x - f[0]) / far, z: (z - f[1]) / far }, out: { x: o[0] / big, z: o[1] / big }, arrive: a, far: d, time: 0, corpse: null };
     attacks.set(id, attack);
-    attack.actor = actor(); attack.actor?.start(attack);
+    attack.actor = chaser ?? actor(); attack.actor?.start(attack);
     view.splash(x, z, 1);
     sound("splash.wav", V(x, y, z), { loud: 0.9, pitch: 0.95 + Math.random() * 0.1 });
   }
@@ -167,16 +208,17 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
 
   const good = (d) => d && [d.x, d.z, d.y, d.a, d.d].every(Number.isFinite) && [d.f, d.o].every((l) => Array.isArray(l) && l.length === 2 && l.every((v) => Number.isFinite(v) && Math.abs(v) < 500)) && d.x > HALL.x[0] - 1 && d.x < HALL.x[1] + 1 && d.z > HALL.z[0] - 1 && d.z < HALL.z[1] + 1 && d.y > -1 && d.y < 2 && d.a > 0.1 && d.a < 4 && d.d > 0 && d.d < 90;
   return {
-    view, round, attacks, actors, sinking, blood,
+    view, round, attacks, hunts, actors, sinking, blood,
     get level() { return level; },
     // I came to this map, or left it.
     enter() { here = true; since = 0; synced = false; round.reset(); mine = ""; stray = 0; setRise(rise = 0); view.door(shut = 0); if (me.order().some((id) => others.get(id)?.here)) me.send("round?", {}); else synced = true; if (model && !actors.length) actors.push(new Undertow(model, scene)); },
-    leave() { here = false; synced = false; round.reset(); attacks.clear(); sinking.clear(); for (const a of actors) { a.attack = null; a.visible = false; } view.show(null); },
+    leave() { here = false; synced = false; round.reset(); attacks.clear(); hunts.clear(); sinking.clear(); me.state.sea = undefined; for (const a of actors) { a.attack = a.prey = null; a.visible = false; } view.show(null); },
     // Somebody who hangs in her hands: where, and how; or null.
     victim(id) { const a = attacks.get(id), t = a ? a.time - a.arrive : -1; return t >= 0 && t < BITE.SNAP ? heldAt(a, t) : null; },
-    // Am I in the water, waiting for her? Moves me.
+    // Before I move: is there water around me, and does she have me already? Then this moves me.
     float(dt, state, head) {
-      const a = here ? attacks.get(me.id) : null;
+      const a = here ? attacks.get(me.id) : null, spot = { x: state.pos.x + head.x, z: state.pos.z + head.z }, sea = here && !a && partOf(spot) === "hall" ? waterAt(spot.x, spot.z) : -Infinity;
+      state.sea = Number.isFinite(sea) ? sea : undefined;
       if (!a || a.time >= a.arrive) return false;
       const k = 1 - Math.exp(-dt * 7);
       state.pos = { x: state.pos.x + (a.x - head.x - state.pos.x) * k, y: state.pos.y + (a.y + 0.18 + 0.05 * Math.sin(a.time * 6) - head.y - state.pos.y) * k, z: state.pos.z + (a.z - head.z - state.pos.z) * k };
@@ -191,6 +233,7 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
       if (name === "round?") { if (synced) me.send("round", round.pack()); }
       else if (name === "round") { if (round.copy(data, from === leader())) synced = true; }
       else if (name === "sink") { if (data?.k === built && Number.isInteger(data.i)) touch(data.i); }
+      else if (name === "swim") { if (data && Array.isArray(data.f) && data.f.length === 2 && data.f.every((v) => Number.isFinite(v) && Math.abs(v) < 500) && data.t > 0.5 && data.t < 6) chase(from, data); else letGo(from); }
       else if (name === "under" && good(data)) begin(from, data);
     },
     // Once a frame. free: may I be moved around right now? look: which way I look.
@@ -221,8 +264,10 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
       if (part === "hall" && free && !attacks.has(me.id)) {
         feel(); dip(dt);
         const deep = waterAt(me.head.x, me.head.z) - (me.head.y - BODY);
-        if (deep > (flood ? 0.3 : TOUCH) || (flood && now.age > FLOOD.LATE)) fall();
-      }
+        if (flood) { if (deep > 0.3 || now.age > FLOOD.LATE) fall(); }
+        else swim(dt, deep);
+      } else if (hunts.has(me.id)) { letGo(me.id); me.send("swim", {}); }
+      stepHunts(dt);
       stepAttacks(dt);
       actors.forEach((a, i) => a.update(dt, i ? null : lurk(), waterLevel()));
       view.update(dt); blood.update(dt);

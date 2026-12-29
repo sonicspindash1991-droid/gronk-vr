@@ -102,6 +102,7 @@ export class LightBaker {
     this.grid = new Uint8Array(this.n[0] * this.n[1] * this.n[2]).fill(ROCK);
     this.rooms = ops.filter((op) => !op.fill && op.ambient);
     this.lights = lights;
+    this.probes = null;
     for (const op of ops) this.fill(op.box, op.fill ? ROCK : 0);
   }
   // Mark every voxel whose centre is inside the box. test(x, y, z) can narrow it down (ramps).
@@ -155,6 +156,59 @@ export class LightBaker {
     }
     out[0] = r / total; out[1] = g / total; out[2] = b / total;
   }
+  // ---- Light that comes back from walls and floors ----
+  // patches: pieces of wall, floor and ceiling, { x, y, z, n: [nx, ny, nz], area, light: [r, g, b] }, light = what the lamps throw on it.
+  // In every room hangs a coarse grid of spots that know how much light reaches them from each of the six sides. bounce() mixes the ones around a point.
+  collect(patches) {
+    const n = this.min.map((lo, axis) => Math.ceil((this.n[axis] * VOXEL) / PROBE[axis]) + 1), values = new Float32Array(n[0] * n[1] * n[2] * 18), used = new Uint8Array(n[0] * n[1] * n[2]);
+    const near = new Map(), key = (x, z) => `${Math.floor(x / REACH)},${Math.floor(z / REACH)}`;
+    for (const p of patches) { const k = key(p.x, p.z); if (!near.has(k)) near.set(k, []); near.get(k).push(p); }
+    for (let k = 0; k < n[2]; k++) for (let i = 0; i < n[0]; i++) {
+      const x = this.min[0] + i * PROBE[0], z = this.min[2] + k * PROBE[2], around = [];
+      for (const a of [-REACH, 0, REACH]) for (const b of [-REACH, 0, REACH]) around.push(...near.get(key(x + a, z + b)) ?? []);
+      if (!around.length) continue;
+      for (let j = 0; j < n[1]; j++) {
+        const y = this.min[1] + j * PROBE[1], [a, b, c] = [x, y, z].map((v, axis) => Math.floor((v - this.min[axis]) / VOXEL));
+        if (a >= this.n[0] || b >= this.n[1] || c >= this.n[2] || this.grid[a + this.n[0] * (b + this.n[1] * c)] === ROCK) continue;
+        const at = i + n[0] * (j + n[1] * k);
+        used[at] = 1;
+        for (const p of around) {
+          const dx = p.x - x, dy = p.y - y, dz = p.z - z, d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 > REACH * REACH || d2 < 0.01) continue;
+          const d = Math.sqrt(d2), facing = -(dx * p.n[0] + dy * p.n[1] + dz * p.n[2]) / d;
+          if (facing <= 0.02 || !this.clear(x, y, z, p.x, p.y, p.z, false)) continue;
+          const share = (BOUNCE * facing * p.area) / (Math.PI * d2 + p.area);
+          for (const [axis, v] of [dx / d, dy / d, dz / d].entries()) {
+            const o = at * 18 + (axis * 2 + (v > 0 ? 1 : 0)) * 3, s = share * Math.abs(v);
+            values[o] += p.light[0] * s; values[o + 1] += p.light[1] * s; values[o + 2] += p.light[2] * s;
+          }
+        }
+      }
+    }
+    this.probes = { n, values, used };
+  }
+  // Adds the light that comes back from the room to out, for a surface at a point that faces (nx, ny, nz).
+  bounce(x, y, z, nx, ny, nz, amount, out) {
+    if (!this.probes) return;
+    const { n, values, used } = this.probes, f = [(x - this.min[0]) / PROBE[0], (y - this.min[1]) / PROBE[1], (z - this.min[2]) / PROBE[2]], [i, j, k] = f.map(Math.floor);
+    if (i < 0 || j < 0 || k < 0 || i >= n[0] || j >= n[1] || k >= n[2]) return;
+    const sides = [nx * nx, ny * ny, nz * nz], away = [nx > 0 ? 1 : 0, ny > 0 ? 1 : 0, nz > 0 ? 1 : 0];
+    let total = 1e-4, r = 0, g = 0, b = 0;
+    for (let c = 0; c < 8; c++) {
+      const a0 = i + (c & 1), a1 = j + ((c >> 1) & 1), a2 = k + (c >> 2);
+      if (a0 >= n[0] || a1 >= n[1] || a2 >= n[2]) continue;
+      const at = a0 + n[0] * (a1 + n[1] * a2);
+      if (!used[at]) continue;
+      let w = 0.02 + (1 - Math.abs(f[0] - a0)) * (1 - Math.abs(f[1] - a1)) * (1 - Math.abs(f[2] - a2));
+      if (!this.clear(x, y, z, this.min[0] + a0 * PROBE[0], this.min[1] + a1 * PROBE[1], this.min[2] + a2 * PROBE[2], false)) w *= 0.002; // on the other side of a wall
+      total += w;
+      for (let axis = 0; axis < 3; axis++) {
+        const o = at * 18 + (axis * 2 + away[axis]) * 3, s = w * sides[axis];
+        r += values[o] * s; g += values[o + 1] * s; b += values[o + 2] * s;
+      }
+    }
+    out[0] += (r / total) * amount; out[1] += (g / total) * amount; out[2] += (b / total) * amount;
+  }
   // Corner darkening: how open the space around a surface is, 0..1.
   openness(x, y, z, nx, ny, nz) {
     let sum = 0, total = 0;
@@ -171,13 +225,23 @@ export class LightBaker {
     return total ? sum / total : 1;
   }
   // Light arriving at a point on a surface, before tone(). soft = area shadows + corner darkening.
-  sample(x, y, z, nx, ny, nz, soft, out) {
+  sample(x, y, z, nx, ny, nz, soft, out) { this.glow(x, y, z, nx, ny, nz, soft, out); return this.lamps(x, y, z, nx, ny, nz, soft, out); }
+  soft(x, y, z, nx, ny, nz, out) { return this.glow(x, y, z, nx, ny, nz, true, out); }
+  // Everything but the lamps themselves: the light of the room.
+  glow(x, y, z, nx, ny, nz, soft, out) {
     this.ambient(x, y, z, out);
+    if (this.probes && x < this.min[0] + this.n[0] * VOXEL) for (let c = 0; c < 3; c++) out[c] *= BASE;
     const px = x + nx * 0.13, py = y + ny * 0.13, pz = z + nz * 0.13;
     const open = soft ? 0.35 + 0.65 * this.openness(px, py, pz, nx, ny, nz) : 1;
     const lean = soft ? 1 : 2.4; // light leans to one side a little, which gives plain shapes some form
     const fill = open * (0.92 + 0.16 * ny + lean * (0.1 * nx + 0.07 * nz));
     out[0] *= fill; out[1] *= fill; out[2] *= fill;
+    this.bounce(px, py, pz, nx, ny, nz, open, out);
+    return out;
+  }
+  // Only what comes straight from the lamps, added to out.
+  lamps(x, y, z, nx, ny, nz, soft, out) {
+    const px = x + nx * 0.13, py = y + ny * 0.13, pz = z + nz * 0.13;
     for (const light of this.lights) {
       const dx = light.x - x, dy = light.y - y, dz = light.z - z;
       const d2 = dx * dx + dy * dy + dz * dz;
@@ -192,17 +256,22 @@ export class LightBaker {
       } else seen = this.clear(px, py, pz, light.x, light.y, light.z, soft);
       if (!seen) continue;
       const edge = 1 - (d / light.range) ** 4;
-      const power = (light.power * lambert * seen * edge * edge) / (d2 + 0.12);
+      const down = light.down ? 1 - light.down + light.down * Math.max(0, dy / (d + 1e-6)) ** 3 : 1; // a lamp with a hood shines down
+      const power = (light.power * lambert * seen * edge * edge * down) / (d2 + 0.12);
       out[0] += light.color[0] * power; out[1] += light.color[1] * power; out[2] += light.color[2] * power;
     }
     return out;
   }
 }
+const PROBE = [2, 1.5, 2]; // metres between two of those spots
+const REACH = 9;           // how far light that comes back is followed
+const BOUNCE = 0.8;        // how much of it comes back; more than one wall really gives, for the light that goes on to the next one
+const BASE = 0.3;          // the share of a room's `ambient` that is still there, whatever the lamps do
 const AREA = [[-0.4, -0.4], [0.4, -0.3], [-0.3, 0.4], [0.4, 0.4]];
 const RAYS = [];
 for (let i = 0; i < 13; i++) { // even spread of directions over half a sphere; openness() flips them to face out
   const up = (i + 0.5) / 13, turn = i * 2.39996, flat = Math.sqrt(1 - up * up);
   RAYS.push([Math.cos(turn) * flat, up, Math.sin(turn) * flat]);
 }
-// Rolls bright light off smoothly instead of clipping it.
-export const tone = (v) => 1.25 * (1 - Math.exp(-v * 0.95));
+// Rolls bright light off smoothly instead of clipping it, and keeps dark corners dark.
+export const tone = (v) => { const k = Math.max(0, v) ** 1.3; return (1.62 * k) / (k + 0.72); };

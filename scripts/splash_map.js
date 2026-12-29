@@ -78,10 +78,13 @@ export const LEVELS = {
   SMALLER: 0.035,                 // they shrink by this share each level...
   LEAST: 0.75,                    // ...down to this
   GAP: 2.5, WIDER: 0.12,          // there is never less water between two platforms than this, in metres, and how much more each level
-  WIDEST: 3.3,                    // but never more than this
-  REACH: 4.9,                     // no jump on the way across has to be longer than this
-  RUN: 7.5,                       // and on the shortest way you never run further than this over a platform that sinks
-  STAYS: [0.62, 0.06, 0.25]       // from level 2 on: the share of platforms with a dark border, how much less each level, and the least
+  WIDEST: 3.0,                    // but never more than this
+  REACH: 3.8,                     // no jump on the way across has to be longer than this: a jump on a PC is about 4 m long
+  EASY: 5,                        // the way across avoids running further than this over one platform
+  RUN: 8,                         // and where it still has to run further than this, that platform never sinks (level 2) or is cut in two (from level 3 on)
+  CUT: 2.5,                       // metres of water between those two
+  FIRST: 0.55,                    // the share of platforms with a dark border on level 2
+  STAYS: [0.2, 0.03, 0.08]        // the same on level 3, how much less each level after that, and the least
 };
 // Random numbers that are the same for everybody who starts with the same seed.
 function dice(seed) {
@@ -148,16 +151,27 @@ function attempt(level, seed) {
       break;
     }
   }
-  const [most, less, floor] = LEVELS.STAYS, share = Math.max(floor, most - less * (level - 2)), way = wayAcross(all);
-  if (!way) return null;
+  const [most, less, floor] = LEVELS.STAYS, share = level < 3 ? LEVELS.FIRST : Math.max(floor, most - less * (level - 3));
+  if (!wayAcross(all)) return null;
   for (const p of all) p.stays = level < 2 || rand() < share;
-  // On the shortest way nobody has to run far over something that sinks.
-  for (const { p, run } of way) if (run > LEVELS.RUN) p.stays = true;
+  // On the way across nobody has to run far over something that sinks.
+  for (let i = 0; i < 12; i++) {
+    const long = wayAcross(all).filter(({ p, run }) => run > LEVELS.RUN && !p.stays);
+    if (!long.length) break;
+    for (const { p } of long) {
+      const d = (p.d - LEVELS.CUT) / 2;
+      if (level < 3 || d < 2.8 || all.length >= MOST) { p.stays = true; continue; }
+      const halves = [-1, 1].map((k) => { const at = toWorld(p, 0, (k * (d + LEVELS.CUT)) / 2); return Object.assign(slab(at.x, at.z, p.w, d, p.a), { stays: false }); });
+      const at = all.indexOf(p);
+      all.splice(at, 1, ...halves);
+      if (!wayAcross(all)) { all.splice(at, 2, p); p.stays = true; } // the gap was in the wrong spot
+    }
+  }
   return all;
 }
 // The spot on a platform closest to another spot, at least `inset` metres from its edges.
 export function nearest(p, { x, z }, inset = 0) { const o = toSlab(p, x, z), k = (v, h) => Math.max(Math.min(inset, h) - h, Math.min(h - Math.min(inset, h), v)); return toWorld(p, k(o.x, p.w / 2), k(o.z, p.d / 2)); }
-// The shortest way from the south end to the north end, or null: [{ p: platform, run: metres from where you land on it to where you jump off }], without the two ends.
+// The best way from the south end to the north end (short, without long runs over one platform), or null: [{ p: platform, run: metres from where you land on it to where you jump off }], without the two ends.
 export function wayAcross(all) {
   const list = [START, ...all, END], cost = list.map(() => Infinity), from = [], land = [{ x: MID, z: WATER.z[1] + 4 }], run = [], open = new Set(list.keys());
   cost[0] = 0;
@@ -171,7 +185,7 @@ export function wayAcross(all) {
       if (apart(list[u], list[v]) > LEVELS.REACH) continue;
       let a = land[u], b = a;
       for (let k = 0; k < 8; k++) { b = nearest(list[v], a); a = nearest(list[u], b); } // where the two come closest
-      const far = Math.hypot(a.x - land[u].x, a.z - land[u].z), whole = cost[u] + far + Math.hypot(a.x - b.x, a.z - b.z);
+      const far = Math.hypot(a.x - land[u].x, a.z - land[u].z), whole = cost[u] + far + Math.hypot(a.x - b.x, a.z - b.z) + 4 * Math.max(0, far - LEVELS.EASY);
       if (whole < cost[v]) { cost[v] = whole; from[v] = u; run[v] = far; land[v] = b; }
     }
   }

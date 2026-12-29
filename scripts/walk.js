@@ -1,6 +1,6 @@
 // How a player on a PC moves: run, jump, bounce off walls. VR players move with their hands instead (locomotion.js).
 // Both have the same body and bump into the same boxes. No rendering or browser code here.
-import { TUNING, closestOnBox, depenetrate, overlaps, respawn, sweep } from "./locomotion.js";
+import { TUNING, WATER, closestOnBox, depenetrate, overlaps, respawn, sweep } from "./locomotion.js";
 
 // ---- Feel values you can tune. Metres and seconds. ----
 export const WALK = {
@@ -20,6 +20,8 @@ export const WALK = {
   NUMB: 0.22,        // after a bounce, steering is weak for this long, so you really leave the wall
   EARLY: 0.13,       // Space pressed this much too early still counts
   LATE: 0.1,         // and this much too late, after running off an edge
+  SWIM: 2.2,         // how fast you swim
+  SPLASH: 5.2,       // take-off speed when you jump out of the water
   STEP: 0.24,        // ledges up to this high are walked over without jumping
   ARMS: { SPEED: [0.28, 0.8, 1], JUMP: [0.45, 0.85, 1] } // how much of the running speed and of a jump is left with 0, 1 and 2 arms. No arms: no bouncing either
 };
@@ -89,14 +91,25 @@ export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
   walk.rest = Math.max(0, walk.rest - dt);
   if (state.grounded) walk.climbs = 0;
   const speed = Math.hypot(vel.x, vel.z);
-  if (state.grounded) {
+  // Swimming: once the water is deep enough to carry you. What sinks under your feet is let go of then.
+  const deep = state.sea === undefined ? -Infinity : state.sea - state.pos.y, swims = deep > (state.grounded ? WATER.FLOAT : 0.05) * (state.size ?? 1);
+  if (swims) {
+    const slow = 1 - Math.exp(-3.5 * dt), lift = Math.min(2.4, Math.max(-1.6, (deep - WATER.FLOAT * (state.size ?? 1)) * 5));
+    state.grounded = false;
+    vel.x += (wish.x * WALK.SWIM - vel.x) * slow; vel.z += (wish.z * WALK.SWIM - vel.z) * slow; vel.y += (lift - vel.y) * (1 - Math.exp(-6 * dt));
+    if (walk.early > 0 && deep < 0.8) { // out of the water
+      vel.x = wish.x * SPEED * 0.85; vel.z = wish.z * SPEED * 0.85; vel.y = WALK.SPLASH * WALK.ARMS.JUMP[arms];
+      walk.early = walk.late = 0;
+      news.jumped = true;
+    }
+  } else if (state.grounded) {
     const dx = wish.x * SPEED - vel.x, dz = wish.z * SPEED - vel.z, away = Math.hypot(dx, dz);
     const change = (going ? (speed > SPEED * 1.03 && dx * vel.x + dz * vel.z < 0 && wish.x * vel.x + wish.z * vel.z > speed * 0.7 ? WALK.SLOW : WALK.ACCEL) : WALK.STOP) * dt;
     const k = away > change ? change / away : 1;
     vel.x += dx * k; vel.z += dz * k; vel.y = 0;
   } else {
     if (going) { // steer, but never lose or gain speed by it beyond running speed
-      const push = Math.min(WALK.AIR * (state.leap ?? 1) * (walk.numb > 0 ? 0.2 : 1) * dt, SPEED - (vel.x * wish.x + vel.z * wish.z));
+      const push = Math.min(WALK.AIR * (walk.numb > 0 ? 0.2 : 1) * dt, SPEED - (vel.x * wish.x + vel.z * wish.z));
       if (push > 0) {
         vel.x += wish.x * push; vel.z += wish.z * push;
         const now = Math.hypot(vel.x, vel.z), most = Math.max(speed, SPEED);
@@ -105,9 +118,9 @@ export function stepWalk(state, walk, wish, jump, boxes, rawDt, spawn, up = 0) {
     }
     vel.y -= WALK.GRAVITY * dt;
   }
-  if (walk.early > 0) {
+  if (walk.early > 0 && !swims) {
     if (walk.late > 0) {
-      vel.y = WALK.JUMP * (state.leap ?? 1) * WALK.ARMS.JUMP[arms];
+      vel.y = WALK.JUMP * WALK.ARMS.JUMP[arms];
       news.jumped = true;
     } else {
       const wall = arms ? wallBeside(state.pos, boxes, balls) : null, into = wall ? vel.x * wall.n.x + vel.z * wall.n.z : 0;

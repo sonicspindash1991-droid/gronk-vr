@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
-import { BLOCKS, GATES, LEVEL, LIGHTS, MIRRORS, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SIGNS, STATUES, VIEWS, WALKWAYS, placeOf } from "./map.js";
+import { BLOCKS, GATES, LEVEL, LIGHTS, MIRRORS, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SHADOWS, SHAFTS, SIGNS, STATUES, VIEWS, WALKWAYS, placeOf } from "./map.js";
 import { LightBaker, tone } from "./level.js";
 import { LOBBY } from "./splash_map.js";
 import { dotTexture, labelTexture, picture } from "./signs.js";
@@ -22,17 +22,17 @@ export const SKY = "#0d0f14"; // the dark beyond the walls
 export function applyAtmosphere(scene, place = "main") {
   if (place === "splash") { scene.background = new THREE.Color(MIST.color); scene.fog = new THREE.Fog(MIST.color, MIST.near, MIST.far); return; }
   scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog("#22242a", 14, 75);
+  scene.fog = new THREE.Fog("#2a2c32", 20, 110);
 }
 
 // ---- Materials: name -> [texture, metres one copy covers, colour, brightness] ----
 const TEXTURED = {
-  plaster: ["plaster.jpg", 5.2, "#f4eee4"], concrete: ["concrete_texture.png", 4, "#fff3e0", 1.5], slabs: ["floor_slabs.jpg", 5, "#ffffff", 1.05],
+  plaster: ["plaster.jpg", 5.2, "#f4eee4"], concrete: ["concrete_texture.png", 4, "#f6f1ea", 1.5], slabs: ["floor_slabs.jpg", 5, "#ffffff", 1.05],
   skirting: ["concrete_texture.png", 2, "#8b8781", 0.55],
-  dark: ["metal_texture.png", 2, "#4a4d54"], steel: ["metal_texture.png", 2, "#8b9096", 0.9], podium: ["metal_texture.png", 2, "#7d8088", 0.9],
+  dark: ["metal_texture.png", 2, "#5b5f68", 1.15], steel: ["metal_texture.png", 2, "#8b9096", 0.9], podium: ["metal_texture.png", 2, "#7d8088", 0.9],
   chest: ["metal_texture.png", 1.5, "#6b6660", 0.9], counter: ["metal_texture.png", 1.5, "#3d4149", 0.9], keycap: ["wall_texture.png", 0.5, "#b9a095"],
   plastic: ["wall_texture.png", 1.1, "#a59389"], letters: ["plaster.jpg", 2, "#f3f3f0"], shutter: ["worn_paint.jpg", 2.4, "#8a9097"],
-  wood: ["crate_wood.jpg", 1, "#ffffff"], pallet: ["crate_wood.jpg", 1, "#fff2e2", 1.15], plank: ["crate_wood.jpg", 1.6, "#fff4e4", 1.45],
+  wood: ["crate_wood.jpg", 1, "#ffffff", 1.25], pallet: ["crate_wood.jpg", 1, "#fff2e2", 1.15], plank: ["crate_wood.jpg", 1.6, "#fff4e4", 1.45],
   desk: ["wall_texture.png", 2.4, "#cdbda6"], stone: ["wall_texture.png", 1.2, "#b9bdc2"], stone_dark: ["concrete_texture.png", 1.2, "#c9c3b8", 1.2],
   planter: ["wall_texture.png", 1.4, "#8f8b84"], rust: ["rust.jpg", 1.7, "#ffffff", 1.15], rusty_steel: ["rusty_steel.jpg", 2, "#ffffff", 1.1],
   redpaint: ["worn_paint.jpg", 1.5, "#84302a"], bluepaint: ["worn_paint.jpg", 1.8, "#31456d"], greenpaint: ["worn_paint.jpg", 1.8, "#34503b"],
@@ -152,7 +152,7 @@ function boxGeometry([w, h, d], cell = 0.6) {
 // ---- Walls, floors and ceilings ----
 const CELL = 0.42; // size of the squares light is worked out on
 function buildShell(baker, batches) {
-  const shells = new Map(), light = [0, 0, 0];
+  const shells = new Map(), light = [0, 0, 0], patches = new Map(), later = [];
   for (const face of LEVEL.faces) {
     const { axis, normal, plane, lo, hi, material, room } = face;
     const [u, v] = [0, 1, 2].filter((a) => a !== axis);
@@ -177,11 +177,23 @@ function buildShell(baker, batches) {
     for (let b = 0; b < nv; b++) for (let a = 0; a < nu; a++) {
       const q = [corner(a, b), corner(a + 1, b), corner(a + 1, b + 1), corner(a, b + 1)];
       point[u] = lo[u] + ((hi[u] - lo[u]) * (a + 0.5)) / nu; point[v] = lo[v] + ((hi[v] - lo[v]) * (b + 0.5)) / nv;
-      baker.sample(...point, ...n, true, light);
-      for (const i of q) { for (let c = 0; c < 3; c++) shell.color[i * 3 + c] += light[c]; shell.weight[i]++; }
+      light.fill(0);
+      baker.lamps(...point, ...n, true, light);
+      const spot = `${axis * 2 + (normal > 0 ? 1 : 0)},${plane},${Math.floor(point[u] / 1.5)},${Math.floor(point[v] / 1.5)}`, area = ((hi[u] - lo[u]) / nu) * ((hi[v] - lo[v]) / nv);
+      let patch = patches.get(spot);
+      if (!patch) patches.set(spot, patch = { sum: [0, 0, 0], n: [...n], area: 0, light: [0, 0, 0] });
+      patch.area += area;
+      for (let c = 0; c < 3; c++) { patch.sum[c] += (point[c] + n[c] * 0.13) * area; patch.light[c] += light[c] * area; }
+      later.push([shell, q, [...point], n, [...light]]);
       if (normal === (axis === 1 ? -1 : 1)) shell.index.push(q[0], q[1], q[2], q[0], q[2], q[3]);
       else shell.index.push(q[0], q[2], q[1], q[0], q[3], q[2]);
     }
+  }
+  // First what the lamps do; then what comes back from the lit walls and floors.
+  baker.collect([...patches.values()].map(({ sum, n, area, light }) => ({ x: sum[0] / area, y: sum[1] / area, z: sum[2] / area, n, area, light: light.map((v) => v / area) })));
+  for (const [shell, q, point, n, lamps] of later) {
+    baker.soft(...point, ...n, light);
+    for (const i of q) { for (let c = 0; c < 3; c++) shell.color[i * 3 + c] += light[c] + lamps[c]; shell.weight[i]++; }
   }
   for (const [key, shell] of shells) {
     const g = new THREE.BufferGeometry(), [zone, material] = key.split("|");
@@ -345,6 +357,51 @@ function buildPipe({ path, radius, material, wall, reach, spacing = 3 }, models,
   batches.add(g, material, zone);
 }
 
+// ---- Soft shadows where things stand on the floor, and light in the air under hanging lamps ----
+const RINGS = [[-0.04, 0.62], [0.12, 0.3], [0.42, 0]]; // metres outside the thing, how dark
+function buildShadows(scene, batches) {
+  const zones = new Map();
+  for (const { x, y, z, w, d, yaw } of SHADOWS) {
+    const zone = batches.zone(x, y + 0.2, z), c = Math.cos(yaw), s = Math.sin(yaw);
+    if (!zones.has(zone)) zones.set(zone, { position: [], color: [], index: [] });
+    const { position, color, index } = zones.get(zone), first = position.length / 3;
+    for (const [out, dark] of RINGS) for (let k = 0; k < 12; k++) { // rounded corners: three points each
+      const side = [[1, 1], [-1, 1], [-1, -1], [1, -1]][Math.floor(k / 3)], a = (Math.floor(k / 3) + (k % 3) / 2) * (Math.PI / 2), r = Math.max(0, out), i = Math.min(0, out);
+      const px = side[0] * (w / 2 + i) + Math.cos(a) * r, pz = side[1] * (d / 2 + i) + Math.sin(a) * r;
+      position.push(x + px * c + pz * s, y + 0.004, z - px * s + pz * c); color.push(0, 0, 0, dark);
+    }
+    for (let ring = 0; ring < 2; ring++) for (let k = 0; k < 12; k++) { const p = first + ring * 12 + k, q = first + ring * 12 + ((k + 1) % 12); index.push(p, q, p + 12, q, q + 12, p + 12); }
+    for (let k = 1; k < 11; k++) index.push(first, first + k + 1, first + k);
+  }
+  const material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, side: THREE.DoubleSide });
+  for (const [zone, { position, color, index }] of zones) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(color, 4)); g.setIndex(index);
+    const mesh = new THREE.Mesh(g, material);
+    mesh.name = `shadows-${zone}`; mesh.userData.zone = zone; mesh.renderOrder = -1; mesh.matrixAutoUpdate = false;
+    scene.add(mesh);
+  }
+}
+function buildShafts(scene, batches) {
+  if (!SHAFTS.length) return;
+  const parts = SHAFTS.map(({ x, y, z, color, top, wide, high }) => {
+    const g = new THREE.CylinderGeometry(top, wide, high, 28, 1, true), tint = new THREE.Color(color), n = g.getAttribute("position").count;
+    g.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: n }, () => tint.toArray()).flat(), 3));
+    return g.translate(x, y - high / 2, z);
+  });
+  const material = new THREE.ShaderMaterial({
+    name: "light-shaft", transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    vertexShader: `attribute vec3 color; varying vec3 vColor, vNormalAt, vEye; varying float vHigh;
+      void main() { vColor = color; vHigh = uv.y; vec4 at = modelViewMatrix * vec4(position, 1.0); vEye = -at.xyz; vNormalAt = normalMatrix * normal; gl_Position = projectionMatrix * at; }`,
+    fragmentShader: `varying vec3 vColor, vNormalAt, vEye; varying float vHigh;
+      void main() { float face = abs(dot(normalize(vNormalAt), normalize(vEye))), near = smoothstep(0.4, 2.2, length(vEye)); // no hard edge, and nothing right in front of the eyes
+        gl_FragColor = vec4(vColor * 0.115 * face * face * vHigh * vHigh * near, 1.0); }`
+  });
+  const mesh = new THREE.Mesh(mergeGeometries(parts), material);
+  mesh.name = "light-shafts"; mesh.userData.zone = batches.zone(SHAFTS[0].x, SHAFTS[0].y, SHAFTS[0].z); mesh.renderOrder = 5; mesh.matrixAutoUpdate = false;
+  scene.add(mesh);
+}
+
 // ---- Signs, podium holograms, glass ----
 const FACING = { "+z": 0, "-z": Math.PI, "+x": Math.PI / 2, "-x": -Math.PI / 2 };
 function buildSigns(scene) {
@@ -425,6 +482,8 @@ export async function buildWorld(scene, monkey, rictus) {
     batches.add(g, "grating", batches.zone((x[0] + x[1]) / 2, top + 0.2, (z[0] + z[1]) / 2));
   }
   batches.build(scene);
+  buildShadows(scene, batches);
+  buildShafts(scene, batches);
   const glass = buildGlass(scene, materials.get("glass"));
   buildPodiums(scene, materials, gronk, undertow, (g) => batches.lit(g));
   for (const { who, x, y, z, yaw, size, color, lean } of STATUES) {
