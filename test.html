@@ -85,7 +85,7 @@ const status = document.getElementById("status"), where = document.getElementByI
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 document.body.prepend(renderer.domElement);
-const canvas = renderer.domElement, scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, 0.05, 120);
+const canvas = renderer.domElement, scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, 0.05, 170);
 camera.rotation.order = "YXZ";
 let yaw = 0, pitch = 0;
 function toSpawn(place = placeOf(camera.position.x)) { const { x, y, z, yaw: turn } = PLACES[place].spawn; camera.position.set(x, y + EYES, z); yaw = turn; pitch = 0; }
