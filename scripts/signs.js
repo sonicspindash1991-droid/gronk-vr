@@ -85,6 +85,9 @@ const PICTURES = {
     text("do not ask what is in it", w / 2, 97, 12, "#a5a5a5");
   }),
   upper: () => pixels(170, 42, "#101113", (ctx, text, w, h) => { dottedFrame(ctx, w, h); text("UPPER LEVEL", w / 2, h / 2 + 1, 20); }),
+  incident: () => pixels(190, 100, "#101113", (ctx, text, w, h) => {
+    dottedFrame(ctx, w, h); text("DAYS SINCE THE", w / 2, 20, 14, "#c9c9c9"); text("LAST INCIDENT", w / 2, 36, 14, "#c9c9c9"); text("0", w / 2, 68, 44, "#ff5a48");
+  }),
   lower: () => pixels(170, 42, "#101113", (ctx, text, w, h) => { dottedFrame(ctx, w, h); text("LOWER LEVEL", w / 2, h / 2 + 1, 20); })
 };
 const cache = new Map();
