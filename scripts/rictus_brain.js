@@ -44,7 +44,7 @@ export function createBrain(nav, { gateOpen = () => false, onState = () => {} } 
   const rest = (seconds) => { wait = seconds; enter("idle"); };
 
   // Where to go to get at a gronk, and whether that is close enough to grab it.
-  const here = () => nav.nearest(self.x, self.y, self.z, 1, 0.5);
+  const here = () => nav.standing(self.x, self.y, self.z, 1, 0.5, gateOpen);
   function footing(g) {
     const me = here(), can = (n) => nav.linked(me, n, gateOpen);
     const near = isSafe(g.x, g.z) ? -1 : nav.nearest(g.x, g.y - 0.56, g.z, 0.95, RICTUS.REACH_UP, false, can);

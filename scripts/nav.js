@@ -233,7 +233,10 @@ export function createNav(home, forbidden = () => false) {
     return best;
   }
   return {
-    count, X, Z, H: (n) => height[n], nearest, linked, path, straight, floor, hit,
+    count, X, Z, H: (n) => height[n],
+    // The place where somebody stands who is at (x, y, z). Not one under a shut gate: from there both sides would seem to be open.
+    standing(x, y, z, within, rise, gateOpen) { const n = nearest(x, y, z, within, rise, false, (m) => gateAt[m] < 0 || gateOpen(gateAt[m])); return n >= 0 ? n : nearest(x, y, z, within, rise); },
+    nearest, linked, path, straight, floor, hit,
     sees: (a, b) => !hit(a, b, solid),
     gated: (a, b) => Boolean(hit(a, b, gateBoxes)), // is there a closed gate between them? He can look through one, but not reach through
     places: () => { const list = []; for (let n = 0; n < count; n++) if (known[n]) list.push(n); return list; }

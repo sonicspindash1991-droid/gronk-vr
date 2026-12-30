@@ -6,6 +6,7 @@ export default {
   "crate.obj": "./crate.obj",
   "Rictus.fbx": "./Rictus.fbx",
   "Undertow.fbx": "./Undertow.fbx",
+  "Vigil.fbx": "./Vigil.fbx",
   "Fur_Color.png": "./textures/Fur_Color.png",
   "Skin.png": "./textures/Skin.png",
   "Eyes.png": "./textures/Eyes.png",
@@ -41,5 +42,7 @@ export default {
   "punch.wav": "./punch.wav",
   "explode.wav": "./explode.wav",
   "splash.wav": "./splash.wav",
-  "undertow.wav": "./undertow.wav"
+  "undertow.wav": "./undertow.wav",
+  "bone_crack.wav": "./bone_crack.wav",
+  "neck_snap.wav": "./neck_snap.wav"
 };

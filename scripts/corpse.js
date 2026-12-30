@@ -59,7 +59,7 @@ function boneMesh(kind) {
 class Piece {
   // lost: which arms are gone, [left, right].
   constructor(kind, monkey, scene, lost = [false, false]) {
-    Object.assign(this, { kind, monkey, scene, shape: SHAPES[kind], hold: null, awake: true, still: 0, rest: 0, boxes: null, boxesAt: null, limb: ARMS.indexOf(kind), pin: null, thrown: false, knock: null, lost: [Boolean(lost[0]), Boolean(lost[1])] });
+    Object.assign(this, { kind, monkey, scene, shape: SHAPES[kind], hold: null, awake: true, still: 0, rest: 0, boxes: null, boxesAt: null, limb: ARMS.indexOf(kind), twist: 0, pin: null, thrown: false, knock: null, lost: [Boolean(lost[0]), Boolean(lost[1])] });
     this.points = this.shape.map(() => ({ now: V(), old: V() }));
     this.arms = [0, 1].map((i) => (kind === "head" || this.limb >= 0 || lost[i] || (kind === "left" && i === 1) || (kind === "right" && i === 0) ? null : { now: V(), old: V() }));
     this.pairs = [];
@@ -152,6 +152,12 @@ class Piece {
       bump(arm, 0.05);
     });
   }
+  // The head hangs on the rest of the body, turned by `twist` radians around the neck: the neck was broken (vigil.js).
+  crooked() {
+    const { headPos, headQuat } = this.pose, turn = q.setFromAxisAngle(a.set(0, 1, 0), this.twist).multiply(new THREE.Quaternion().setFromAxisAngle(b.set(0, 0, 1), this.twist * 0.16)), pose = { ...this.pose, bodyQuat: headQuat.clone(), headQuat: headQuat.clone().multiply(turn) };
+    pose.headPos = c.set(0, 0, 0.117).sub(b.set(0, 0, 0.117).applyQuaternion(turn)).applyQuaternion(headQuat).add(headPos).clone();
+    return pose;
+  }
   // pull: how far it is being pulled apart, see solve(), or null.
   draw(pull = null) {
     this.pose.pull = pull;
@@ -161,7 +167,7 @@ class Piece {
       hand.quat.copy(this.pose.headQuat).multiply(pointing(a, q)); hand.pos.copy(SHOULDERS[i]).addScaledVector(a.set(i ? 1 : -1, 0, 0), LIMB).applyQuaternion(this.pose.headQuat).add(this.pose.headPos);
     });
     this.pose.hands.forEach((hand, i) => { if (hand && this.arms[i]) limpHand(hand, this.arms[i].now, shoulderOf(i, this.pose.headPos, this.pose.headQuat, pull, b)); });
-    this.monkey.setPose(this.pose);
+    this.monkey.setPose(this.twist ? this.crooked() : this.pose);
     if (this.bones) { this.bones.position.copy(this.pose.headPos); this.bones.quaternion.copy(this.pose.headQuat); }
   }
   // The boxes it can bump into.
@@ -263,8 +269,9 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
     // starts: where every piece begins; one is enough for all. hands: where the hands were, or null.
     // hold: null, or { by, hands: [which hand has piece 0, piece 1], grips }: the pieces stay in the hands that tore them off.
     // kinds: which pieces there are, instead of mode and side. faceless: its face was bitten off.
+    // twist: how far its head is turned around, in radians: a broken neck.
     // lost: which arms were already gone, for every piece or a list with one for each.
-    add(id, { color, wounds = [], lost = [false, false], losts = null, mode = 0, side = 1, kinds = piecesOf(mode, side), starts, hold = null, hands = null, age = 0, faceless = false }) {
+    add(id, { color, wounds = [], lost = [false, false], losts = null, mode = 0, side = 1, kinds = piecesOf(mode, side), starts, hold = null, hands = null, age = 0, faceless = false, twist = 0 }) {
       const first = read(starts[0]);
       remove(id); // only one for each player
       for (const key of [`${id}:0`, `${id}:1`]) { const limb = all.get(key); if (limb?.old) remove(key); else if (limb) limb.old = true; } // and no arms from the life before
@@ -273,6 +280,7 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
       pieces.forEach((piece, i) => {
         piece.monkey.damage?.set(wounds);
         if (faceless && piece.kind === "whole") piece.loseFace();
+        if (piece.kind === "whole") piece.twist = twist;
         const start = read(starts[i]) ?? first, apart = V();
         if (!starts[i] && mode) { // they come apart a little
           if (piece.kind === "head") apart.set(0, mode === 1 ? 0.3 : 0.06, 0); else if (mode === 2) apart.set(piece.kind === "left" ? -0.12 : 0.12, 0, 0);
@@ -366,7 +374,7 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
       const corpse = all.get(id), round = (l) => l.map((x) => Math.round(x * 1000) / 1000), at = ({ pose }) => ({ p: round(pose.headPos.toArray()), q: round(pose.headQuat.toArray()) });
       const x = [0, 1].filter((i) => all.has(`${id}:${i}`)).map((i) => { const limb = all.get(`${id}:${i}`); return { i, a: Math.round(limb.age), ...at(limb.pieces[0]) }; }); // loose arms
       if (!corpse && !x.length) return null;
-      return { ...(corpse && { k: corpse.pieces.map((p) => p.kind), a: Math.round(corpse.age), r: corpse.pieces.map(at), o: corpse.pieces.map((p) => p.lost.map(Number)), ...(corpse.pieces[0].faceless && { f: 1 }) }), ...(x.length && { x }) };
+      return { ...(corpse && { k: corpse.pieces.map((p) => p.kind), a: Math.round(corpse.age), r: corpse.pieces.map(at), o: corpse.pieces.map((p) => p.lost.map(Number)), ...(corpse.pieces[0].faceless && { f: 1 }), ...(corpse.pieces[0].twist && { n: 1 }) }), ...(x.length && { x }) };
     },
     // eyes, front: where the player looks from, so nothing behind their back is drawn. here(x): is that on the map the player is on?
     // onKnock(piece, { at, n }): a thrown body hit something hard.

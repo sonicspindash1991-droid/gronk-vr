@@ -3,13 +3,14 @@ import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
 import { Monkey } from "./monkey.js";
 import { KILL } from "./rictus_brain.js";
+import { NECK, twistAt } from "./vigil.js";
 
 const COLOR = "#22d3ee";
 const EYES = 0.56;     // eye height above the floor
 const MOST = 7;        // one more, and the oldest one makes room
 const FAR = 80;
 
-export function createDummies(scene, template, camera, rictus) {
+export function createDummies(scene, template, camera, rictus, vigil = null) {
   const list = [], solid = MAP_BOXES.filter((b) => b.kind !== "quiet"); // everything but glass
   const { hit } = rictus.nav, ray = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), offset = new THREE.Vector3(), turn = new THREE.Quaternion();
   let holding = null, mouse = { x: 0, y: 0 }, clock = 0, count = 0;
@@ -66,6 +67,12 @@ export function createDummies(scene, template, camera, rictus) {
       h.quat.copy(pose.headQuat).multiply(scared ? turn.setFromAxisAngle(offset.set(1, 0, 0), 0.9) : turn.setFromAxisAngle(offset.set(0, 0, 1), s * 1.45)); // palms on the floor
     });
     monkey.setMouth(scared ? 0.7 + 0.3 * Math.sin(t) : 0);
+    if (dummy.twist) { // its neck is broken
+      const neck = new THREE.Vector3(0, 0, 0.117), crooked = turn.setFromAxisAngle(up, dummy.twist).clone();
+      pose.bodyQuat = pose.headQuat.clone(); pose.headPos.add(neck.clone().sub(neck.clone().applyQuaternion(crooked)).applyQuaternion(pose.headQuat)); pose.headQuat.multiply(crooked);
+      pose.hands.forEach((h, i) => { h.pos.set((i ? 1 : -1) * 0.24, -0.55, 0.1).applyQuaternion(pose.bodyQuat).add(pose.headPos); });
+      monkey.setMouth(0.4);
+    } else pose.bodyQuat = null;
     monkey.setPose(pose);
   }
 
@@ -86,9 +93,14 @@ export function createDummies(scene, template, camera, rictus) {
     drop() { holding = null; },
     update(dt) {
       clock += dt;
-      const victim = rictus.victim;
       for (const dummy of [...list]) {
-        dummy.caught = victim?.id === dummy.id;
+        const foe = [rictus, vigil].find((m) => m?.victim?.id === dummy.id), victim = foe?.victim;
+        dummy.caught = Boolean(victim) && !(foe === vigil && victim.time > NECK.DROP);
+        if (victim && foe === vigil) {
+          dummy.twist = twistAt(victim.time); dummy.fall = 0; dummy.dead = victim.time >= NECK.DROP ? 1.5 : 0;
+          dummy.yaw = vigil.self.yaw + Math.PI;
+          if (dummy.caught) { if (holding === dummy) holding = null; const at = vigil.held(victim.time); dummy.x = at.x; dummy.y = at.y; dummy.z = at.z; draw(dummy); continue; }
+        } else if (dummy.dead && (dummy.dead -= dt) <= 0) { remove(dummy); continue; }
         if (dummy.caught) {
           if (holding === dummy) holding = null;
           if (victim.eaten) { remove(dummy); continue; }
