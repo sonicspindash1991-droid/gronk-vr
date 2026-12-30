@@ -1,11 +1,13 @@
-// Playing on a PC: mouse, keyboard, the eyes, and what the gronk's hands do meanwhile. How it moves is in walk.js.
-// game.js asks for one thing after another each frame: look(), move(), hands(), view().
+// Playing on a PC: mouse, keyboard, controller (gamepad.js), the eyes, and what the gronk's hands do meanwhile. How it moves is in walk.js.
+// game.js asks for one thing after another each frame: pad(), look(), move(), hands(), view().
 import * as THREE from "three";
 import { TUNING, depenetrate } from "./locomotion.js";
 import { settings } from "./settings.js";
+import { createGamepad } from "./gamepad.js";
 import { WALK, createWalk, stepWalk } from "./walk.js";
 
 const MOUSE = 0.00044;           // radians per pixel for each step of MOUSE SPEED
+const STICK = 0.62;              // radians per second for each step of STICK SPEED, with the stick all the way over
 const REACH = 1.25;              // how far away you can use a door button
 const WAVE = 2.1;                // seconds
 const NOD = 0.55;                // the body hangs from the head, so the gronk nods less than you look up or down
@@ -19,7 +21,8 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const smooth = (t) => t * t * (3 - 2 * t);
 // What a held gronk or corpse can still lose, in words. keys: some of "RTG", see pulling().
 const PULLS = { R: "head", T: "tear in half", G: "arm" };
-const pullKeys = (keys) => (keys ? `, or hold ${Array.from(keys).map((k) => `${k} (${PULLS[k]})`).join(", ")}` : "");
+const PULL_PAD = { R: "l1", T: "l2", G: "circle" }; // the same on a controller
+const pullKeys = (keys, labels) => (keys ? `, or hold ${Array.from(keys).map((k) => `${labels?.[PULL_PAD[k]] ?? k} (${PULLS[k]})`).join(", ")}` : "");
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0), RIGHT = V(1, 0, 0), BACK = V(0, 0, 1);
 const turned = (axis, angle) => new THREE.Quaternion().setFromAxisAngle(axis, angle);
@@ -39,6 +42,41 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
   let swing = false, jab = null, last = 0; // swing: a punch was asked for. jab: { hand, time, hit }, the one going on now
   let main = 1;                  // the hand that does things: the right one, or the left one when Rictus has pulled that off. -1 = none left
   const held = new Set();
+  // ---- The controller ----
+  // Left stick: move. Right stick: look. Cross: jump. Square: use. Triangle: wave. R2: pick up and throw. R1: punch. L1, L2, circle: the cheese pulls. Options: pause.
+  // At the computer: direction buttons and cross work like the arrows and Enter, square = Backspace, L1 R1 triangle = the option keys, circle leaves.
+  const gamepad = createGamepad(), KEYBOARD_HINT = controls.innerHTML;
+  let sticks = null;             // what it says this frame, or null
+  let padded = false;            // was the controller the last thing that was used? Then the page does not need to hold the mouse
+  const AT_KEYS = { up: "UP", down: "DOWN", left: "LEFT", right: "RIGHT", cross: "ENTER", square: "BACK", l1: "OPTION1", r1: "OPTION2", triangle: "OPTION3" };
+  function usePad(on) {
+    if (padded === on) return;
+    padded = on;
+    const l = gamepad.labels;
+    controls.innerHTML = on ? `<kbd>Left stick</kbd> move &nbsp; <kbd>Right stick</kbd> look &nbsp; <kbd>${l.cross}</kbd> jump, and again at a wall to bounce &nbsp; <kbd>${l.square}</kbd> use &nbsp; <kbd>${l.triangle}</kbd> wave` : KEYBOARD_HINT;
+    document.querySelectorAll("#typing [data-pad]").forEach((k) => { k.dataset.key ??= k.textContent; k.textContent = on ? l[k.dataset.pad] : k.dataset.key; });
+    show($("typing-pad"), on);
+  }
+  function readPad() {
+    sticks = mode === "off" ? null : gamepad.read();
+    if (!sticks) return;
+    const { pressed } = sticks;
+    if (sticks.used) usePad(true);
+    if (mode === "computer") {
+      if (pressed.has("circle") || pressed.has("options")) leaveComputer();
+      else for (const name of pressed) if (AT_KEYS[name]) type(AT_KEYS[name]);
+      return;
+    }
+    if (paused) { if (pressed.has("options") || pressed.has("cross")) setPaused(false); sticks = null; return; } // the press that goes on does not also jump
+    if (pressed.has("options")) { setPaused(true); if (locked()) document.exitPointerLock(); sticks = null; return; }
+    if (!playing) return;
+    if (pressed.has("cross")) space = true;
+    if (pressed.has("square")) use = true;
+    if (pressed.has("r2")) click = true;
+    if (pressed.has("r1")) swing = true;
+    if (pressed.has("triangle") && !wave) wave = WAVE;
+    if (sticks.used && !controls.hidden && !pressed.has("square")) controls.classList.add("gone");
+  }
   const walk = createWalk();
   // Looks: how far each kind of hand movement is blended in, 0 to 1.
   let run = 0, air = 0, phase = 0, bounce = 0, wall = null, bob = 0, dip = 0, dipSpeed = 0, near = 0;
@@ -56,24 +94,27 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
   let loose = false;             // this browser never lets a page hold the mouse: drag to look instead
   function refused(error) {
     if (locked()) return;
+    if (padded) return;          // a controller plays on without the mouse
     if (["WrongDocumentError", "NotSupportedError", "TypeError"].includes(error?.name)) { loose = true; setPaused(false); }
     else setPaused(true);        // only for now: another click does it
   }
   function lock() {
-    if (loose) { setPaused(false); return; }
+    if (loose || (padded && !navigator.userActivation?.isActive)) { setPaused(false); return; } // only a click or a key can catch the mouse
     try { canvas.requestPointerLock()?.catch?.(refused); } catch (error) { refused(error); }
   }
   const locked = () => document.pointerLockElement === canvas;
   document.addEventListener("pointerlockchange", () => {
     if (mode === "off") return;
     if (locked()) { if (mode === "computer") document.exitPointerLock(); else setPaused(false); }
-    else if (mode === "play") setPaused(true); // Escape, or another window
+    else if (mode === "play" && !paused) setPaused(true); // Escape, or another window
   });
-  document.addEventListener("pointerlockerror", () => { if (mode === "play" && !locked() && !loose) setPaused(true); });
+  document.addEventListener("pointerlockerror", () => { if (mode === "play" && !locked() && !loose && !padded) setPaused(true); });
+  canvas.addEventListener("mousedown", () => { if (mode === "play" && !paused && !loose && !locked()) { usePad(false); lock(); } }); // from the controller back to the mouse
   pause.addEventListener("click", (event) => { if (!event.target.closest("#leave")) lock(); });
   $("leave").addEventListener("click", () => onMenu());
   addEventListener("mousemove", (event) => {
     if (mode !== "play" || !(locked() || (loose && !paused && event.buttons))) return;
+    if (Math.abs(event.movementX) + Math.abs(event.movementY) > 2) usePad(false);
     moveX += clamp(event.movementX, -400, 400); // browsers sometimes report one wild jump
     moveY += clamp(event.movementY, -400, 400);
   });
@@ -96,6 +137,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
   }
   addEventListener("keydown", (event) => {
     if (mode === "off" || event.ctrlKey || event.metaKey || event.altKey) return;
+    usePad(false);
     if (mode === "computer") { typeKey(event); return; }
     if (loose && event.key === "Escape" && !event.repeat) { setPaused(!paused); return; }
     if (paused || !playing) return;
@@ -185,7 +227,10 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
     setArms(lost) { main = !lost[1] ? 1 : lost[0] ? -1 : 0; },
     get main() { return main; },
     // Which cheese pull is being asked for: 1 = the head (R), 2 = in half (T), 3 = an arm (G), or null.
-    get pulling() { return mode !== "play" || paused ? null : held.has("KeyR") ? 1 : held.has("KeyT") ? 2 : held.has("KeyG") ? 3 : null; },
+    get pulling() { const d = sticks?.down; return mode !== "play" || paused ? null : held.has("KeyR") || d?.has("l1") ? 1 : held.has("KeyT") || d?.has("l2") ? 2 : held.has("KeyG") || d?.has("circle") ? 3 : null; },
+    // Reads the controller. Before anything else in a frame.
+    pad: readPad,
+    get padded() { return padded; },
     start() {
       mode = "play"; pitch = 0; playing = false;
       show(hud, true); show(prompt, false); show(typing, false); show(controls, false);
@@ -204,7 +249,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
     reset() {
       if (mode === "computer") leaveComputer();
       if (!playing && mode !== "off") show(controls, true);
-      playing = true; pitch = 0; moveX = moveY = 0;
+      playing = true; pitch = 0; moveX = moveY = 0; space = use = click = false;
       Object.assign(walk, createWalk());
       run = air = bounce = carry = wave = bob = dip = dipSpeed = near = 0; push = jab = null; swing = false;
     },
@@ -216,12 +261,17 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
       pitch *= Math.exp(-dt * 10);
       moveX = moveY = 0; near = 0; bob = dip = 0;
     },
-    // Turns with the mouse. Returns the new yaw.
-    look(yaw) {
+    // Turns with the mouse and the right stick. Returns the new yaw.
+    look(yaw, dt = 0) {
       if (mode === "play" && playing) {
         const speed = MOUSE * settings.mouse;
         yaw -= moveX * speed;
         pitch = clamp(pitch - moveY * speed, -1.5, 1.5);
+        if (sticks && !paused) { // slow near the middle, so you can aim
+          const { x, y } = sticks.look, far = Math.hypot(x, y), fast = STICK * settings.stick * far * dt;
+          yaw -= x * fast;
+          pitch = clamp(pitch - y * fast * 0.7, -1.5, 1.5);
+        }
       }
       moveX = moveY = 0;
       return yaw;
@@ -230,7 +280,8 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
     press(state, yaw, dt) {
       const free = mode === "play" && playing && !paused && !push, grab = free ? offer(forward(yaw)) : null, found = free && grab !== "grab" && !grab?.startsWith("throw") ? target(state, yaw) : null; // with a barrel you can still press buttons
       show(prompt, Boolean(found || grab));
-      const words = ` ${found ? (found === "computer" ? "to Interact" : found.words) : grab === "pick" || grab === "lift" ? "to Pick up" : /^(heave|throw) /.test(grab) ? `to Throw${pullKeys(grab.slice(6))}` : grab === "toss" ? "to Throw" : grab === "grab" ? `to Grab${canStrike(forward(yaw)) ? ", right-click to Punch" : ""}` : ""}`, key = found ? "E" : "Click";
+      const names = padded ? gamepad.labels : null;
+      const words = ` ${found ? (found === "computer" ? "to Interact" : found.words) : grab === "pick" || grab === "lift" ? "to Pick up" : /^(heave|throw) /.test(grab) ? `to Throw${pullKeys(grab.slice(6), names)}` : grab === "toss" ? "to Throw" : grab === "grab" ? `to Grab${canStrike(forward(yaw)) ? `, ${names?.r1 ?? "right-click"} to Punch` : ""}` : ""}`, key = found ? names?.square ?? "E" : names?.r2 ?? "Click";
       if ((found || grab) && (prompt.lastChild.textContent !== words || prompt.firstChild.textContent !== key)) { prompt.lastChild.textContent = words; prompt.firstChild.textContent = key; }
       if (use && found === "computer") useComputer();
       else if (use && found) push = { spot: found.spot, time: 0, done: false };
@@ -257,7 +308,9 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
         return yaw + back * k;
       }
       const axis = (plus, minus) => Number(held.has(plus)) - Number(held.has(minus));
-      const wish = tmp.set(axis("KeyD", "KeyA"), 0, axis("KeyS", "KeyW")).normalize().applyAxisAngle(UP, yaw);
+      const wish = tmp.set(axis("KeyD", "KeyA"), 0, axis("KeyS", "KeyW")).normalize();
+      if (sticks) { tmp.x += sticks.move.x; tmp.z += sticks.move.y; if (tmp.length() > 1) tmp.normalize(); } // half over = half as fast
+      wish.applyAxisAngle(UP, yaw);
       const news = stepWalk(state, walk, wish, space, boxes, dt, home, smooth(clamp((pitch - LOOK_UP[0]) / (LOOK_UP[1] - LOOK_UP[0]), 0, 1)));
       space = false;
       if (news.bounced) { bounce = 0.2; wall = news.bounced; dipSpeed -= 0.5; }

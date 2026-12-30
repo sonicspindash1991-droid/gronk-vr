@@ -127,6 +127,7 @@ const VR_ROWS = [
 ];
 const PC_ROWS = [
   { label: "MOUSE SPEED", value: () => settings.mouse, change: (d) => step("mouse", d) },
+  { label: "STICK SPEED", value: () => settings.stick, change: (d) => step("stick", d) },
   { label: "FIELD OF VIEW", value: () => settings.fov, change: (d) => step("fov", d, 5) }
 ];
 const BOTH_ROWS = [

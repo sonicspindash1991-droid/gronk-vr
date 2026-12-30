@@ -1,5 +1,5 @@
 // Vigil, the stone angel in the pump room: its model, how it moves, and what it does.
-// It is a statue as long as nobody has looked at it. Whoever has looked is hunted: it sprints whenever nobody has it in sight, and stops dead,
+// It is a statue as long as nobody has looked at it from close by. Whoever has is hunted: it sprints whenever nobody has it in sight, and stops dead,
 // in the middle of whatever its arms were doing, the moment somebody does. When it has hold of somebody, looking no longer helps.
 // Every pose is a formula of a few numbers (how far it has run, how close it is), so it freezes in exactly the same pose for every player.
 //
@@ -23,7 +23,8 @@ export const VIGIL = {
   CATCH: 1.0,           // this close, it has you
   REACH_UP: 1.9,        // a gronk whose head is higher than this above its floor is out of reach
   ARMS_OUT: 3.2,        // from this distance on it stretches its arms out
-  SEEN: 45,             // further away than this, looking at it does not count
+  WAKE: 6,              // it only starts to hunt somebody who looks at it from this close
+  SEEN: 45,             // but once it is awake it also freezes for eyes that are this far away
   GIVE_UP: 6,           // nobody it can get to for this long: it is back in its place
   FORGET: 3,            // nobody left to hunt at all: the same, sooner
   SPARE: 4,             // after a kill it leaves that player alone this long
@@ -154,7 +155,7 @@ export function createVigil(scene, { model, nav, gateOpen, onCatch = () => {}, o
   const { HOME } = VIGIL, body = new Body(model, scene);
   // cycle: how far along its gallop, run: 0 = stands, 1 = runs, reach: how far its arms are out. Together they are its whole pose.
   const self = { state: "still", time: 0, x: HOME.x, y: HOME.y, z: HOME.z, yaw: HOME.yaw, cycle: 0, run: 0, reach: 0, moving: false, speed: 0, target: null };
-  const marked = new Set(), spared = new Map(), eyes = new Map(); // who has looked at it; who is left alone for now; id -> seconds since they last said that they see it
+  const marked = new Set(), spared = new Map(), eyes = new Map(); // who has looked at it from close by; who is left alone for now; id -> seconds since they last said that they see it
   const from = V(), out = V(), ball = new THREE.Sphere(V(), 0.2);
   const box = { kind: undefined, clear: false, far: true, centre: {}, half: {}, min: {}, max: {} }; // it is made of stone: nobody walks through it
   let went = false, way = null, think = 0, lost = 0, news = null, drawn = "", heard = true, foot = 0;
@@ -242,10 +243,12 @@ export function createVigil(scene, { model, nav, gateOpen, onCatch = () => {}, o
       });
     },
     // Somebody sees it, or no longer does. id "" is not needed: your own id works the same. where: how it looked to them at that moment (see pack().p), so it stops exactly where they saw it.
-    look(id, sees, where = null) {
+    // near: is this somebody it hunts from now on, because they are close enough?
+    look(id, sees, where = null, near = false) {
+      if (near) marked.add(id);
       if (!sees) { eyes.delete(id); return; }
       if (!eyes.size && self.state === "awake" && good(where) && Math.hypot(where[0] - self.x, where[2] - self.z) < 5 && free(where)) take(where);
-      eyes.set(id, 0); marked.add(id);
+      eyes.set(id, 0);
     },
     // players: [{ id, x, y, z }], every head on this map it may hunt. lead: does this page move it? visible: draw it? audible: is the listener on its map?
     update(dt, players, lead, visible, audible) {

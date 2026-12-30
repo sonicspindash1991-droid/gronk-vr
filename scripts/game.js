@@ -177,7 +177,7 @@ async function createGame(container, options) {
         return;
       }
       if (name === "vigil") { if (from === leader()) vigil?.copy(data); return; }
-      if (name === "look") { if (remotes.has(from)) { vigil?.look(from, data?.v === 1, data?.p); if (data?.v === 0) vigil?.marked.add(from); } return; } // no longer sees it: so it did
+      if (name === "look") { if (remotes.has(from)) { vigil?.look(from, data?.v === 1, data?.p, data?.c === 1); } return; } // c: they were close
       if (name === "rictus") { if (from === leader()) rictus.brain.copy(data); return; }
       if (name === "gate" && gates.gates[data?.n]) setGate(gates.gates[data.n], data.t ? 1 : 0);
       else if (name === "glass" && glass.windows[data?.n] && Array.isArray(data.p) && Array.isArray(data.v) && [...data.p, ...data.v].every(Number.isFinite)) {
@@ -309,7 +309,7 @@ async function createGame(container, options) {
     rictusNews = false;
   }
   // ---- Vigil (vigil.js). The same player's game moves it, but everybody says for themselves whether they see it. ----
-  let vigilNews = false, vigilClock = 0, looking = false, lookClock = 0;
+  let vigilNews = false, vigilClock = 0, looking = false, close = false, lookClock = 0; // close: near enough to wake it, at any moment of this look
   const seenBy = new THREE3.Frustum, lens = new THREE3.Matrix4, crowd = [];
   // Is any part of it in my picture right now, with nothing in front of it?
   function seeVigil(inVR) {
@@ -324,8 +324,11 @@ async function createGame(container, options) {
     if (!vigil) return;
     const now = playing && seeVigil(inVR);
     lookClock += dt;
-    if (now) vigil.look(net.id, true); else vigil.look(net.id, false);
-    if (now !== looking || (now && lookClock > 1.5)) { looking = now; lookClock = 0; if (net.others.length) net.sendEvent("look", now ? { v: 1, p: vigil.where() } : { v: 0 }); }
+    const near = now && Math.hypot(vigil.self.x - pose.headPos.x, vigil.self.z - pose.headPos.z) < VIGIL.WAKE, came = near && !close;
+    if (now && !looking) close = false;
+    close ||= near;
+    vigil.look(net.id, now, null, near);
+    if (now !== looking || came || (now && lookClock > 1.5)) { looking = now; lookClock = 0; if (net.others.length) net.sendEvent("look", { v: now ? 1 : 0, c: close ? 1 : 0, ...(now && { p: vigil.where() }) }); }
     crowd.length = 0;
     const taken = rictus.victim?.id;
     if (playing && place === "main" && !dying?.splat && taken !== net.id) crowd.push({ id: net.id, x: pose.headPos.x, y: pose.headPos.y, z: pose.headPos.z });
@@ -869,11 +872,12 @@ async function createGame(container, options) {
   }
   // The same for a player on a PC: desktop.js stands in for the headset and the controllers.
   function stepPC(dt) {
+    desktop.pad();
     if (dying) { stepDying(dt); desktop.caught(dt); }
     if (pvp.tip || pvp.held || splash.swimming) desktop.stunned(dt, Boolean(pvp.tip));
     const { lost } = pvp;
     state.arms = 2 - Number(lost[0]) - Number(lost[1]); desktop.setArms(lost);
-    yaw = desktop.look(yaw);
+    yaw = desktop.look(yaw, dt);
     const input = { head: { x: 0, y: WALK.EYES * state.size, z: 0 }, hands: [null, null] };
     stepWorld(dt, input, introActive || dying || pvp.tip || pvp.hang ? [null, null] : desktop.press(state, yaw, dt), (boxes, free) => {
       if (introActive) return;
