@@ -32,13 +32,13 @@ function tilePicture() {
 }
 class Tiles {
   constructor() { this.position = []; this.uv = []; this.color = []; this.index = []; }
-  // A flat piece: from corner o along u and v; it faces u x v. size: of one tile. light(p): how bright it is there, 1 = as it is.
+  // A flat piece: from corner o along u and v; it faces u x v. size: of one tile. light(p, n): how bright it is there, 1 = as it is, or [r, g, b]; n: which way it faces.
   quad(o, u, v, size, color, light = () => 1, cell = 2) {
-    const nu = Math.max(1, Math.round(u.length() / cell)), nv = Math.max(1, Math.round(v.length() / cell)), a = u.clone().normalize(), b = v.clone().normalize(), first = this.position.length / 3, c = new THREE.Color(color), p = V();
+    const nu = Math.max(1, Math.round(u.length() / cell)), nv = Math.max(1, Math.round(v.length() / cell)), a = u.clone().normalize(), b = v.clone().normalize(), first = this.position.length / 3, c = new THREE.Color(color), p = V(), face = V().crossVectors(a, b);
     for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
       p.copy(o).addScaledVector(u, i / nu).addScaledVector(v, j / nv);
-      const l = light(p);
-      this.position.push(p.x, p.y, p.z); this.uv.push(p.dot(a) / size / 4, p.dot(b) / size / 4); this.color.push(c.r * l, c.g * l, c.b * l);
+      const [r, g, l] = [light(p, face)].flat(), k = l === undefined;
+      this.position.push(p.x, p.y, p.z); this.uv.push(p.dot(a) / size / 4, p.dot(b) / size / 4); this.color.push(c.r * r, c.g * (k ? r : g), c.b * (k ? r : l));
       if (i && j) { const k = first + j * (nu + 1) + i; this.index.push(k - nu - 2, k - nu - 1, k, k - nu - 2, k, k - 1); }
     }
     return this;
@@ -54,13 +54,13 @@ class Tiles {
     return this;
   }
   // The inside of a room without its floor. skip: walls to leave out ("n", "s"), "c" = the ceiling.
-  room({ x, z, top }, floor, size, color, ceiling, light, skip = "") {
+  room({ x, z, top }, floor, size, color, ceiling, light, skip = "", cell = 2) {
     const w = x[1] - x[0], h = top - floor, d = z[1] - z[0];
-    if (!skip.includes("n")) this.quad(V(x[0], floor, z[0]), V(w), V(0, h), size, color, light);
-    if (!skip.includes("s")) this.quad(V(x[1], floor, z[1]), V(-w), V(0, h), size, color, light);
-    this.quad(V(x[0], floor, z[1]), V(0, 0, -d), V(0, h), size, color, light);
-    this.quad(V(x[1], floor, z[0]), V(0, 0, d), V(0, h), size, color, light);
-    if (!skip.includes("c")) this.quad(V(x[0], top, z[0]), V(w), V(0, 0, d), size, ceiling, light);
+    if (!skip.includes("n")) this.quad(V(x[0], floor, z[0]), V(w), V(0, h), size, color, light, cell);
+    if (!skip.includes("s")) this.quad(V(x[1], floor, z[1]), V(-w), V(0, h), size, color, light, cell);
+    this.quad(V(x[0], floor, z[1]), V(0, 0, -d), V(0, h), size, color, light, cell);
+    this.quad(V(x[1], floor, z[0]), V(0, 0, d), V(0, h), size, color, light, cell);
+    if (!skip.includes("c")) this.quad(V(x[0], top, z[0]), V(w), V(0, 0, d), size, ceiling, light, cell);
     return this;
   }
   // Moves everything that was added since `from` corners: platform p was drawn with one corner at 0, 0.
@@ -71,8 +71,8 @@ class Tiles {
   pillar(x, z, radius, y0, y1, color, light) {
     const N = 40, first = this.position.length / 3, rows = Math.max(1, Math.round((y1 - y0) / 1.5)), c = new THREE.Color(color), around = Math.round((radius * 2 * Math.PI) / SMALL / 4) || 1;
     for (let j = 0; j <= rows; j++) for (let i = 0; i <= N; i++) {
-      const a = (i / N) * Math.PI * 2, y = y0 + ((y1 - y0) * j) / rows, l = light({ x: x + Math.sin(a) * radius, y, z }) * (0.9 + 0.12 * Math.sin(a + 0.6));
-      this.position.push(x + Math.sin(a) * radius, y, z + Math.cos(a) * radius); this.uv.push((i / N) * around, y / SMALL / 4); this.color.push(c.r * l, c.g * l, c.b * l);
+      const a = (i / N) * Math.PI * 2, y = y0 + ((y1 - y0) * j) / rows, n = { x: Math.sin(a), y: 0, z: Math.cos(a) }, l = [light({ x: x + n.x * radius, y, z: z + n.z * radius }, n)].flat(), [r, g, b] = l.length > 1 ? l : [l[0], l[0], l[0]];
+      this.position.push(x + Math.sin(a) * radius, y, z + Math.cos(a) * radius); this.uv.push((i / N) * around, y / SMALL / 4); this.color.push(c.r * r, c.g * g, c.b * b);
       if (i && j) { const k = first + j * (N + 1) + i; this.index.push(k - N - 2, k - N - 1, k, k - N - 2, k, k - 1); }
     }
     return this;
@@ -84,6 +84,57 @@ class Tiles {
     const mesh = new THREE.Mesh(g, material); mesh.name = name;
     return mesh;
   }
+}
+// ================= Lamps =================
+const ROW = { x: 9.2, z: 9.5, first: [MID - 23, 6], w: 2.2, d: 1.1 };  // the lamps under the ceiling of the hall: how far apart, where the first one is, how big. The water mirrors them
+const HALL_LAMPS = [];
+for (let z = ROW.first[1]; z < HALL.z[1]; z += ROW.z) for (let i = 0; i < 6; i++) { const x = ROW.first[0] + i * ROW.x; if (!PILLARS.some(([px, pz]) => Math.hypot(px - x, pz - z) < PILLAR + 1.4)) HALL_LAMPS.push([x, HALL.top, z, ROW.w, ROW.d]); }
+// How much light these lamps throw on a spot that faces n. They shine down.
+function lampLight(lamps, p, n, power, reach) {
+  let sum = 0;
+  for (const [x, y, z] of lamps) {
+    const dx = x - p.x, dy = y - p.y, dz = z - p.z, d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 > reach * reach || dy <= 0) continue;
+    const d = Math.sqrt(d2), facing = (dx * n.x + dy * n.y + dz * n.z) / d;
+    if (facing > 0) sum += (power * facing * (dy / d) ** 2 * (1 - (d / reach) ** 4)) / (d2 + 0.6);
+  }
+  return sum;
+}
+// Light you can see: halos, shafts under the lamps. It is added to what is behind it and gets lost in the mist.
+function glowMaterial(kind) {
+  return new THREE.ShaderMaterial({
+    name: `glow-${kind}`, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { tint: { value: new THREE.Color() } },
+    vertexShader: `varying vec2 vUv; varying float vFar; varying vec3 vN, vEye;
+      void main() { mat4 m = modelViewMatrix;
+        #ifdef USE_INSTANCING
+          m = modelViewMatrix * instanceMatrix;
+        #endif
+        vec4 e = m * vec4(position, 1.0); vUv = uv; vFar = -e.z; vEye = -e.xyz; vN = mat3(m) * (normal / vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2]))); gl_Position = projectionMatrix * e; }`,
+    fragmentShader: `uniform vec3 tint; varying vec2 vUv; varying float vFar; varying vec3 vN, vEye;
+      void main() { float clearAir = 1.0 - smoothstep(${MIST.near.toFixed(1)}, ${(MIST.far * (kind === "beacon" ? 1.9 : 0.8)).toFixed(1)}, vFar), k;
+        ${kind === "shaft" ? "float f = abs(dot(normalize(vN), normalize(vEye))); k = f * f * vUv.y * vUv.y * smoothstep(0.5, 3.0, length(vEye));" : "vec2 c = vUv * 2.0 - 1.0; k = max(0.0, 1.0 - length(c)); k = k * k;"}
+        gl_FragColor = vec4(tint * k * clearAir, 1.0); }`
+  });
+}
+// The shining side of a lamp. It comes through the mist from further away than a wall does.
+function lensMaterial(map, color) {
+  return new THREE.ShaderMaterial({
+    name: "lens", uniforms: { map: { value: map }, tint: { value: new THREE.Color(color) }, fogTint: { value: new THREE.Color(MIST.color) } },
+    vertexShader: "varying vec2 vUv; varying float vFar; void main() { vec4 e = modelViewMatrix * instanceMatrix * vec4(position, 1.0); vUv = uv; vFar = -e.z; gl_Position = projectionMatrix * e; }",
+    fragmentShader: `uniform sampler2D map; uniform vec3 tint, fogTint; varying vec2 vUv; varying float vFar;
+      void main() { gl_FragColor = vec4(mix(texture2D(map, vUv).rgb * tint, fogTint, smoothstep(${MIST.near.toFixed(1)}, ${(MIST.far * 1.6).toFixed(1)}, vFar)), 1.0);
+        #include <colorspace_fragment>
+      }`
+  });
+}
+function lensPicture() {
+  const c = document.createElement("canvas"), x = c.getContext("2d"); c.width = 128; c.height = 64;
+  const g = x.createRadialGradient(64, 32, 6, 64, 32, 74); g.addColorStop(0, "#ffffff"); g.addColorStop(0.55, "#f2faff"); g.addColorStop(1, "#b9d6e6");
+  x.fillStyle = g; x.fillRect(0, 0, 128, 64);
+  x.fillStyle = "rgba(70,105,125,.38)"; for (let i = 1; i < 8; i++) x.fillRect(i * 16 - 1, 0, 2, 64); x.fillRect(0, 31, 128, 2);
+  x.strokeStyle = "rgba(60,90,110,.7)"; x.lineWidth = 4; x.strokeRect(0, 0, 128, 64);
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+  return map;
 }
 const near = (d, far, dark) => 1 - dark * Math.max(0, 1 - d / far); // darker close to a corner
 
@@ -104,9 +155,9 @@ function waterMaterial(time, foam) {
   return new THREE.ShaderMaterial({
     name: foam ? "foam" : "water", transparent: true, depthWrite: false, side: foam ? THREE.DoubleSide : THREE.FrontSide,
     uniforms: { time, fogTint: { value: new THREE.Color(MIST.color) } },
-    vertexShader: `${foam ? "attribute float edge; varying float vEdge;" : ""} varying vec2 vAt; varying float vFar;
-      void main() { vec4 w = modelMatrix * vec4(position, 1.0); vAt = w.xz; vec4 e = viewMatrix * w; vFar = -e.z; ${foam ? "vEdge = edge;" : ""} gl_Position = projectionMatrix * e; }`,
-    fragmentShader: `uniform float time; uniform vec3 fogTint; varying vec2 vAt; varying float vFar; ${foam ? "varying float vEdge;" : ""}
+    vertexShader: `${foam ? "attribute float edge; varying float vEdge;" : ""} varying vec2 vAt; varying float vFar, vHigh;
+      void main() { vec4 w = modelMatrix * vec4(position, 1.0); vAt = w.xz; vHigh = w.y; vec4 e = viewMatrix * w; vFar = -e.z; ${foam ? "vEdge = edge;" : ""} gl_Position = projectionMatrix * e; }`,
+    fragmentShader: `uniform float time; uniform vec3 fogTint; varying vec2 vAt; varying float vFar, vHigh; ${foam ? "varying float vEdge;" : ""}
       ${DITHER}
       void main() {
         ${foam ? `float n = waves(vAt * 3.1, time * 1.7), white = smoothstep(0.80, 0.98, vEdge + n * 0.12), light = vEdge * 0.95 + n * 0.3 - 0.28;
@@ -114,7 +165,23 @@ function waterMaterial(time, foam) {
         gl_FragColor = vec4(mist(mix(vec3(0.27, 0.62, 0.95), vec3(0.86, 0.95, 1.0), white), vFar), on * 0.92);`
         : `float n = waves(vAt, time), light = smoothstep(0.50, 0.95, n) * 0.85;
         vec3 deep = mix(vec3(0.045, 0.20, 0.72), vec3(0.075, 0.28, 0.82), smoothstep(0.15, 0.6, n));
-        gl_FragColor = vec4(mist(mix(deep, vec3(0.23, 0.56, 0.94), dots(light, vAt)), vFar), mix(0.80, 1.0, smoothstep(6.0, 30.0, vFar)));`}
+        // lights in the walls below the surface
+        float side = min(vAt.x - ${HALL.x[0].toFixed(1)}, ${HALL.x[1].toFixed(1)} - vAt.x), along = mod(vAt.y - ${(ROW.first[1] + ROW.z / 2).toFixed(2)}, ${ROW.z.toFixed(1)}) - ${(ROW.z / 2).toFixed(2)};
+        float lit = exp(-side * 0.42) * exp(-along * along * 0.075);
+        deep += vec3(0.04, 0.34, 0.36) * lit;
+        vec3 color = mix(deep, vec3(0.23, 0.56, 0.94) + vec3(0.12, 0.26, 0.05) * lit, dots(light, vAt));
+        // the lamps under the ceiling, mirrored in the waves
+        vec3 at = vec3(vAt.x, vHigh, vAt.y), look = normalize(at - cameraPosition);
+        float calm = 1.0 / (1.0 + vFar * 0.035);
+        vec3 up = normalize(vec3((0.012 * sin(vAt.x * 1.3 + vAt.y * 0.7 + time * 1.1) + 0.007 * sin(vAt.y * 3.1 - time * 1.7)) * calm, 1.0, (0.014 * cos(vAt.y * 1.2 - vAt.x * 0.8 - time * 0.9) + 0.007 * sin(vAt.x * 3.3 + time * 1.5)) * calm));
+        vec3 back = reflect(look, up); back.y = max(back.y, 0.02);
+        vec2 hit = vAt + back.xz * ((${HALL.top.toFixed(1)} - vHigh) / back.y);
+        vec2 cell = mod(hit - vec2(${(ROW.first[0] - ROW.x / 2).toFixed(2)}, ${(ROW.first[1] - ROW.z / 2).toFixed(2)}), vec2(${ROW.x.toFixed(1)}, ${ROW.z.toFixed(1)})) - vec2(${(ROW.x / 2).toFixed(2)}, ${(ROW.z / 2).toFixed(2)});
+        vec2 box = smoothstep(vec2(1.5, 0.95), vec2(0.8, 0.35), abs(cell));
+        float inside = step(abs(hit.x - ${MID.toFixed(1)}), ${((HALL.x[1] - HALL.x[0]) / 2).toFixed(1)}) * step(0.0, hit.y) * step(hit.y, ${HALL.z[1].toFixed(1)});
+        float shine = 0.16 + 0.84 * pow(1.0 - max(0.0, dot(-look, up)), 3.0);
+        color += shine * inside * (vec3(0.80, 0.92, 1.0) * box.x * box.y + vec3(0.10, 0.17, 0.22) * exp(-dot(cell, cell) * 0.16));
+        gl_FragColor = vec4(mist(color, vFar), mix(0.80, 1.0, max(smoothstep(6.0, 30.0, vFar), shine * box.x * box.y * inside)));`}
         #include <colorspace_fragment>
       }`
   });
@@ -139,46 +206,70 @@ export function createPool(scene) {
   const group = new THREE.Group(), hall = new THREE.Group(), goal = new THREE.Group(), lobby = new THREE.Group();
   group.name = "splash"; group.visible = false;
   group.add(hall, goal, lobby); scene.add(group);
-  const tiles = new THREE.MeshBasicMaterial({ map: tilePicture(), vertexColors: true }), glowing = new THREE.MeshBasicMaterial({ color: "#f6fcff" }), black = new THREE.MeshBasicMaterial({ color: "#14181b" });
+  const tiles = new THREE.MeshBasicMaterial({ map: tilePicture(), vertexColors: true }), lens = lensPicture(), black = new THREE.MeshBasicMaterial({ color: "#14181b" });
   const time = { value: 0 };
 
   // ---- The hall ----
-  const [hx, hz] = [HALL.x, HALL.z], wallLight = (p) => (0.72 + 0.4 * Math.min(1, Math.max(0, p.y) / 10)) * near(Math.min(p.x - hx[0], hx[1] - p.x) + Math.min(p.z - hz[0], hz[1] - p.z), 2.2, 0.16) * near(HALL.top - p.y, 1.5, 0.1);
+  const [hx, hz] = [HALL.x, HALL.z];
+  // The lamps above, a green-blue shimmer that comes up from the water, and warm light that falls out of the door.
+  const hallLight = (p, n) => {
+    const low = Math.max(0, p.y), base = (0.5 + 0.2 * Math.min(1, low / 12)) * near(Math.min(p.x - hx[0], hx[1] - p.x) + Math.min(p.z - hz[0], hz[1] - p.z), 2.6, 0.2) + lampLight(HALL_LAMPS, p, n, 62, 24);
+    const water = (p.z > WATER.z[0] - 3 && p.z < WATER.z[1] + 3 && n.y < 0.5 ? 0.2 : 0) * Math.exp(-low / 2.6), door = 0.62 * Math.exp(-Math.hypot(p.x - MID, p.y * 0.8, p.z) / 4.2) * (n.y > 0.5 || n.z > 0.5 ? 1 : 0);
+    return [base * 0.97 + door, base + water * 0.75 + door * 0.62, base * 1.03 + water * 0.85 + door * 0.22];
+  };
   const h = new Tiles(), BAND = 0.95;
-  h.room({ x: hx, z: hz, top: HALL.top }, BAND, SMALL, COLORS.wall, COLORS.ceiling, wallLight, "n");
-  h.room({ x: hx, z: hz, top: BAND }, WATER.floor, SMALL, COLORS.band, COLORS.band, (p) => (p.y < -0.3 ? 0.75 : 1), "nsc"); // a dark band along the water
-  h.quad(V(hx[1], DECK, hz[1]), V(hx[0] - hx[1]), V(0, BAND), SMALL, COLORS.band);
+  h.room({ x: hx, z: hz, top: HALL.top }, BAND, SMALL, COLORS.wall, COLORS.ceiling, hallLight, "n", 1.4);
+  h.room({ x: hx, z: hz, top: BAND }, WATER.floor, SMALL, COLORS.band, COLORS.band, (p, n) => { const k = hallLight(p, n).map((v) => v * 1.25), z = ((p.z - ROW.first[1] + ROW.z / 2) % ROW.z) - ROW.z / 2, deep = p.y < -0.3 && Math.abs(n.x) > 0.5 ? 1.5 * Math.exp(-z * z * 0.35) : 0; return [k[0] + deep * 0.3, k[1] + deep, k[2] + deep]; }, "nsc", 1.2); // a dark band along the water
+  h.quad(V(hx[1], DECK, hz[1]), V(hx[0] - hx[1]), V(0, BAND), SMALL, COLORS.band, (p, n) => hallLight(p, n).map((v) => v * 1.25));
   const [dx, dt] = [DOOR.x, DOOR.top];
-  for (const [a, b, lo, hi, color] of [[hx[0], dx[0], DECK, BAND, COLORS.band], [dx[1], hx[1], DECK, BAND, COLORS.band], [hx[0], dx[0], BAND, HALL.top, COLORS.wall], [dx[1], hx[1], BAND, HALL.top, COLORS.wall], [dx[0], dx[1], dt, HALL.top, COLORS.wall]]) h.quad(V(a, lo, 0), V(b - a), V(0, hi - lo), SMALL, color, wallLight);
-  for (const z of [[WATER.z[1], hz[1]], [hz[0], WATER.z[0]]]) h.quad(V(hx[0], DECK, z[1]), V(hx[1] - hx[0]), V(0, 0, z[0] - z[1]), BIG, COLORS.deck, (p) => near(Math.min(p.x - hx[0], hx[1] - p.x, Math.abs(p.z - (z[0] ? hz[1] : hz[0]))), 1.4, 0.2));
+  for (const [a, b, lo, hi, color] of [[hx[0], dx[0], DECK, BAND, COLORS.band], [dx[1], hx[1], DECK, BAND, COLORS.band], [hx[0], dx[0], BAND, HALL.top, COLORS.wall], [dx[1], hx[1], BAND, HALL.top, COLORS.wall], [dx[0], dx[1], dt, HALL.top, COLORS.wall]]) h.quad(V(a, lo, 0), V(b - a), V(0, hi - lo), SMALL, color, hallLight, 1.2);
+  for (const z of [[WATER.z[1], hz[1]], [hz[0], WATER.z[0]]]) h.quad(V(hx[0], DECK, z[1]), V(hx[1] - hx[0]), V(0, 0, z[0] - z[1]), BIG, COLORS.deck, (p, n) => hallLight(p, n).map((v) => v * 1.08), 1.2);
   h.box(hx, [WATER.floor, DECK + 0.005], [WATER.z[1], WATER.z[1] + 0.14], BIG, COLORS.edge, undefined, "tn"); h.box(hx, [WATER.floor, DECK + 0.005], [WATER.z[0] - 0.14, WATER.z[0]], BIG, COLORS.edge, undefined, "ts");
   h.quad(V(hx[0], WATER.floor, WATER.z[1]), V(hx[1] - hx[0]), V(0, 0, WATER.z[0] - WATER.z[1]), BIG, COLORS.bottom, undefined, 8);
-  for (const [x, z] of PILLARS) { h.pillar(x, z, PILLAR, BAND, HALL.top, COLORS.pillar, (p) => 0.8 + 0.34 * Math.min(1, p.y / 10)); h.pillar(x, z, PILLAR, WATER.floor, BAND, COLORS.band, (p) => (p.y < -0.3 ? 0.7 : 1)); }
+  for (const [x, z] of PILLARS) { h.pillar(x, z, PILLAR, BAND, HALL.top, COLORS.pillar, hallLight); h.pillar(x, z, PILLAR, WATER.floor, BAND, COLORS.band, (p, n) => hallLight(p, n).map((v) => v * (p.y < -0.3 ? 0.95 : 1.25))); }
   hall.add(h.mesh(tiles, "splash-hall"));
-  const lamps = [];
-  for (let z = 6; z < HALL.z[1]; z += 9.5) for (const x of [-23, -13.8, -4.6, 4.6, 13.8, 23]) lamps.push([MID + x, HALL.top - 0.02, z, 2.2, 1.1]);
-  const lampMesh = (list, name) => { const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2), glowing, list.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(); list.forEach(([x, y, z, w, d], i) => mesh.setMatrixAt(i, m.compose(V(x, y, z), q, V(w, 1, d)))); mesh.frustumCulled = false; mesh.name = name; return mesh; };
-  hall.add(lampMesh(lamps, "splash-lamps"));
+  // A set of lamps under a ceiling: a flat steel box, a shining lens below it, and a halo on the ceiling. list: [x, height of the ceiling, z, width, depth].
+  const steel = new THREE.MeshBasicMaterial({ color: "#5f7787" }), square = new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2), cube = new THREE.BoxGeometry(1, 1, 1);
+  const many = (shape, skin, list, name) => { const mesh = new THREE.InstancedMesh(shape, skin, list.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(); list.forEach(([at, size], i) => mesh.setMatrixAt(i, m.compose(V(...at), q, V(...size)))); mesh.frustumCulled = false; mesh.name = name; return mesh; };
+  function lampsOf(list, name, { thick = 0.1, color = "#ffffff", halo = "#b4d6e6", wide = 1.7 } = {}) {
+    const set = new THREE.Group(), ring = glowMaterial("halo"); ring.uniforms.tint.value.set(halo);
+    set.add(many(cube, steel, list.map(([x, y, z, w, d]) => [[x, y - thick / 2, z], [w + 0.2, thick, d + 0.2]]), `${name}-boxes`),
+      many(square, lensMaterial(lens, color), list.map(([x, y, z, w, d]) => [[x, y - thick - 0.006, z], [w, 1, d]]), name),
+      many(square, ring, list.map(([x, y, z, w, d]) => [[x, y - 0.015, z], [w + wide * 2, 1, d + wide * 2]]), `${name}-halos`));
+    return set;
+  }
+  hall.add(lampsOf(HALL_LAMPS, "splash-lamps", { thick: 0.24, wide: 3 }));
+  // Under some of them you can see the light in the damp air.
+  const beam = glowMaterial("shaft"); beam.uniforms.tint.value.set("#c4e4ff").multiplyScalar(0.62);
+  const beams = many(new THREE.CylinderGeometry(0.42, 1, 1, 24, 1, true).translate(0, -0.5, 0), beam, HALL_LAMPS.filter(([x, , z]) => (Math.round((x - ROW.first[0]) / ROW.x) + 2 * Math.round((z - ROW.first[1]) / ROW.z)) % 4 === 1).map(([x, y, z]) => [[x, y - 0.26, z], [2.5, 11, 2.2]]), "splash-beams");
+  beams.renderOrder = 4; hall.add(beams);
+  // Round lights in the walls, below the surface.
+  const round = [];
+  for (let z = ROW.first[1] + ROW.z; z < WATER.z[1]; z += ROW.z) for (const s of [-1, 1]) round.push([[s < 0 ? hx[0] + 0.03 : hx[1] - 0.03, -1.35, z], [0.06, 0.62, 0.62]]);
+  hall.add(many(new THREE.CylinderGeometry(0.5, 0.5, 1, 20).rotateZ(Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#d8fff6" }), round, "splash-deep-lamps"));
 
   // ---- The room on the other side: warm, so you see it from far away ----
-  const g = new Tiles(), warm = (p) => (0.86 + 0.2 * Math.min(1, Math.max(0, p.y) / GOAL.top)) * near(Math.min(p.x - GOAL.x[0], GOAL.x[1] - p.x) + Math.min(p.z - GOAL.z[0], GOAL.z[1] - p.z), 1.4, 0.2);
+  const GOAL_LAMPS = [-3.6, -8.6].flatMap((z) => [MID - 3.5, MID + 3.5].map((x) => [x, GOAL.top, z, 1.5, 0.8]));
+  const g = new Tiles(), warm = (p, n) => (0.54 + lampLight(GOAL_LAMPS, p, n, 8.5, 11)) * near(Math.min(p.x - GOAL.x[0], GOAL.x[1] - p.x) + Math.min(p.z - GOAL.z[0], GOAL.z[1] - p.z), 1.4, 0.2);
   g.room(GOAL, 0, SMALL, COLORS.goal, COLORS.goal, warm, "s");
-  g.quad(V(GOAL.x[0], 0, GOAL.z[1]), V(GOAL.x[1] - GOAL.x[0]), V(0, 0, GOAL.z[0] - GOAL.z[1]), BIG, COLORS.goalfloor, (p) => near(Math.min(p.x - GOAL.x[0], GOAL.x[1] - p.x, p.z - GOAL.z[0]), 1, 0.2));
+  g.quad(V(GOAL.x[0], 0, GOAL.z[1]), V(GOAL.x[1] - GOAL.x[0]), V(0, 0, GOAL.z[0] - GOAL.z[1]), BIG, COLORS.goalfloor, (p, n) => warm(p, n), 1);
   for (const [a, b, lo] of [[GOAL.x[0], dx[0], 0], [dx[1], GOAL.x[1], 0], [dx[0], dx[1], dt]]) g.quad(V(b, lo, GOAL.z[1]), V(a - b), V(0, GOAL.top - lo), SMALL, COLORS.goal, warm);
   g.quad(V(dx[0], 0, 0), V(dx[1] - dx[0]), V(0, 0, DOOR.z[0]), BIG, COLORS.goalfloor); g.quad(V(dx[0], dt, DOOR.z[0]), V(dx[1] - dx[0]), V(0, 0, -DOOR.z[0]), SMALL, COLORS.goal);
   g.quad(V(dx[0], 0, 0), V(0, 0, DOOR.z[0]), V(0, dt), SMALL, COLORS.goal); g.quad(V(dx[1], 0, DOOR.z[0]), V(0, 0, -DOOR.z[0]), V(0, dt), SMALL, COLORS.goal);
-  goal.add(g.mesh(tiles, "splash-goal"), lampMesh([-3.6, -8.6].flatMap((z) => [MID - 3.5, MID + 3.5].map((x) => [x, GOAL.top - 0.02, z, 1.5, 0.8])), "splash-goal-lamps"));
+  goal.add(g.mesh(tiles, "splash-goal"), lampsOf(GOAL_LAMPS, "splash-goal-lamps", { color: "#fff0d2", halo: "#80592a", wide: 1.2 }));
   // Two lamps next to the door: they shine through the mist from much further away than anything else.
   for (const s of [-1, 1]) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.75, 0.24), new THREE.MeshBasicMaterial({ color: "#ffdf9e", fog: false })); m.position.set(MID + s * 3.5, 2.2, 0.14); m.name = "splash-door-lamp"; goal.add(m); }
+  const beacon = glowMaterial("beacon"); beacon.uniforms.tint.value.set("#d08a3c");
+  goal.add(many(new THREE.PlaneGeometry(1, 1), beacon, [-1, 1].map((s) => [[MID + s * 3.5, 2.2, 0.3], [3.6, 3.6, 1]]), "splash-door-halos"));
   const shut = new Tiles().box(dx, [0, dt], [DOOR.z[0] + 0.1, DOOR.z[1] - 0.1], SMALL, COLORS.edge, undefined, "ns").mesh(tiles, "splash-door");
   shut.visible = false; goal.add(shut);
 
   // ---- The lobby: a square of tiles ----
-  const l = new Tiles(), [lx, lz] = [LOBBY.x, LOBBY.z], soft = (p) => (0.84 + 0.2 * Math.min(1, p.y / LOBBY.top)) * near(Math.min(p.x - lx[0], lx[1] - p.x) + Math.min(p.z - lz[0], lz[1] - p.z), 1.6, 0.2) * near(LOBBY.top - p.y, 0.8, 0.1);
-  l.room({ x: lx, z: lz, top: LOBBY.top }, BAND, SMALL, COLORS.lobby, COLORS.ceiling, soft);
-  for (const [o, u] of [[V(lx[0], 0, lz[0]), V(10)], [V(lx[1], 0, lz[1]), V(-10)], [V(lx[0], 0, lz[1]), V(0, 0, -10)], [V(lx[1], 0, lz[0]), V(0, 0, 10)]]) l.quad(o, u, V(0, BAND), SMALL, COLORS.band);
-  l.quad(V(lx[0], 0, lz[1]), V(10), V(0, 0, -10), BIG, COLORS.lobbyfloor, (p) => near(Math.min(p.x - lx[0], lx[1] - p.x, p.z - lz[0], lz[1] - p.z), 1.4, 0.24), 1);
-  lobby.add(l.mesh(tiles, "splash-lobby"), lampMesh([-2.5, 2.5].flatMap((a) => [-2.5, 2.5].map((b) => [150 + a, LOBBY.top - 0.02, 25 + b, 1.5, 0.8])), "splash-lobby-lamps"));
+  const l = new Tiles(), [lx, lz] = [LOBBY.x, LOBBY.z], LOBBY_LAMPS = [-2.5, 2.5].flatMap((a) => [-2.5, 2.5].map((b) => [150 + a, LOBBY.top, 25 + b, 1.5, 0.8])), soft = (p, n) => (0.58 + lampLight(LOBBY_LAMPS, p, n, 9.5, 11)) * near(Math.min(p.x - lx[0], lx[1] - p.x) + Math.min(p.z - lz[0], lz[1] - p.z), 1.6, 0.2) * near(LOBBY.top - p.y, 0.8, 0.1);
+  l.room({ x: lx, z: lz, top: LOBBY.top }, BAND, SMALL, COLORS.lobby, COLORS.ceiling, soft, "", 1);
+  for (const [o, u] of [[V(lx[0], 0, lz[0]), V(10)], [V(lx[1], 0, lz[1]), V(-10)], [V(lx[0], 0, lz[1]), V(0, 0, -10)], [V(lx[1], 0, lz[0]), V(0, 0, 10)]]) l.quad(o, u, V(0, BAND), SMALL, COLORS.band, (p, n) => soft(p, n) * 1.25, 1);
+  l.quad(V(lx[0], 0, lz[1]), V(10), V(0, 0, -10), BIG, COLORS.lobbyfloor, (p, n) => soft(p, n), 1);
+  lobby.add(l.mesh(tiles, "splash-lobby"), lampsOf(LOBBY_LAMPS, "splash-lobby-lamps", { wide: 1.1 }));
   const slab = (w, height, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, height, d), black); m.position.set(x, y, z); lobby.add(m); };
 
   // ---- The timer in the lobby: M:SS, with a small line above it ----

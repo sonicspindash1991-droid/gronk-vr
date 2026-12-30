@@ -17,7 +17,7 @@ import { FUR, RICTUS_SIZE } from "./rictus.js";
 import { retry } from "./retry.js";
 import assets from "./assets.js";
 
-export const MIST = { color: "#a5d0f2", near: 5, far: 80 }; // the damp air of the pool: the other end only shows up on the way
+export const MIST = { color: "#8dbfe9", near: 7, far: 84 }; // the damp air of the pool: the other end only shows up on the way
 export const SKY = "#0d0f14"; // the dark beyond the walls
 export function applyAtmosphere(scene, place = "main") {
   if (place === "splash") { scene.background = new THREE.Color(MIST.color); scene.fog = new THREE.Fog(MIST.color, MIST.near, MIST.far); return; }

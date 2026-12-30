@@ -151,7 +151,7 @@ async function createGame(container, options) {
           const grips = [0, 1].map((i) => unpackGrip(data.g?.[i])), a = data.a === 0 ? 0 : 1;
           remote.gone = 1.7;
           leave(from, remote, data.c, { mode: data.m, side: data.s < 0 ? -1 : 1, hold: { by: data.by, hands: [a, 1 - a], grips } }, last);
-          if (place === "sandbox") tear(remote.pose.headPos, remote.pose.headQuat, data.m, kind);
+          if (seesIt(remote.pose.headPos)) tear(remote.pose.headPos, remote.pose.headQuat, data.m, kind);
           if (data.by === net.id) for (const hand of [0, 1]) buzz(hand, 1, 350);
         }
         if (name === "splat" && remote && pvp.good(data?.p, 500) && pvp.good(data?.n, 2)) {
@@ -291,7 +291,7 @@ async function createGame(container, options) {
   let rictusClock = 0;
   function updateRictus(dt, playing) {
     prey.length = 0;
-    if (playing && place === "main") prey.push({ id: net.id, x: pose.headPos.x, y: pose.headPos.y, z: pose.headPos.z });
+    if (playing && place === "main" && !dying?.splat) prey.push({ id: net.id, x: pose.headPos.x, y: pose.headPos.y, z: pose.headPos.z });
     for (const [id, remote] of remotes) if (remote.monkey.group.visible && placeOf(remote.pose.headPos.x) === "main") prey.push({ id, x: remote.pose.headPos.x, y: remote.pose.headPos.y, z: remote.pose.headPos.z });
     const lead = leader() === net.id;
     rictus.update(dt, prey, lead, sees(pose.headPos, rictus.self), place === "main");
@@ -322,15 +322,35 @@ async function createGame(container, options) {
     rictus.blood.splash({ x: p.x + n.x * 0.15, y: p.y, z: p.z + n.z * 0.15 }, rictus.nav.floor(p.x + n.x * 0.15, 0, p.z + n.z * 0.15, 6) ?? 0);
     rictus.blood.wall(p, n);
   }
+  const under = ({ x, y, z }) => rictus.nav.floor(x, y - 0.4, z, 4) ?? y - 0.5; // the floor below a spot, for blood
+  const seesIt = (eyes) => placeOf(eyes.x) === place; // did it happen on the map I am on?
+  // Doors stop for nobody. A door that lands on an arm cuts it off; on anything else, it cuts the gronk in half.
+  function underDoors(head) {
+    for (const { box } of gates.falling) corpses.nudge(box);
+    if (!gates.falling.length || place !== "main" || dying || trip || introActive) return;
+    const upright = new THREE3.Quaternion().setFromAxisAngle(UP2, lookYaw(pose.headQuat));
+    for (const { box, was } of gates.falling) {
+      const { centre: c, half: h, min } = box, [along, across] = h.x > h.z ? ["x", "z"] : ["z", "x"], bottom = min.y;
+      if (Math.abs(head[along] - c[along]) < h[along] + 0.05 && Math.abs(head[across] - c[across]) < h[across] + 0.13 && bottom < head.y + 0.21 && was > head.y - WALK.EYES) { pvp.crush(); return; }
+      for (const i of [0, 1]) {
+        const hand = pose.hands[i];
+        if (!hand || pvp.lost[i]) continue;
+        const from = shoulderOf(i, pose.headPos, upright, null, wanted), a = from[across] - c[across], b = hand.pos[across] - c[across];
+        if (a * b > 0 && Math.abs(b) > h[across] + 0.07) continue; // all of it on one side
+        const k = a * b < 0 ? a / (a - b) : 1, y = from.y + (hand.pos.y - from.y) * k, at = from[along] + (hand.pos[along] - from[along]) * k;
+        if (Math.abs(at - c[along]) < h[along] && bottom < y + 0.09 && was > y - 0.06) pvp.cut(i, upright);
+      }
+    }
+  }
   // An arm came off: less blood than a death, and a higher sound. eyes, turn: the body it came from.
   function tearArm(eyes, turn, arm) {
     const at = shoulderOf(arm, eyes, turn, null, wanted).clone();
     void rictus.sounds.play("basic_kill_2.wav", at, { loud: 0.7, pitch: 1.22 + Math.random() * 0.1 });
-    rictus.blood.splash(at, rictus.nav.floor(at.x, 0, at.z, 6) ?? 0, 0.55);
+    rictus.blood.splash(at, under(at), 0.55);
   }
   // Torn apart: blood where it came off.
   function tear(eyes, turn, mode, kind) {
-    const at = wanted.set(0, mode === 1 ? -0.14 : -0.32, 0.1).applyQuaternion(turn).add(eyes).clone(), ground = rictus.nav.floor(at.x, 0, at.z, 6) ?? 0;
+    const at = wanted.set(0, mode === 1 ? -0.14 : -0.32, 0.1).applyQuaternion(turn).add(eyes).clone(), ground = under(at);
     rictus.sounds.play(`basic_kill_${kind + 1}.wav`, at);
     rictus.blood.splash(at, ground);
     if (mode === 2) rictus.blood.splash({ x: at.x + 0.2, y: at.y, z: at.z }, ground, 0.6);
@@ -345,7 +365,7 @@ async function createGame(container, options) {
       if (mine) for (const hand of [0, 1]) buzz(hand, 1, 350);
     }
   });
-  // A player died in SANDBOX: the body stays. start: see corpse() in pvp.js.
+  // A player died in SANDBOX or under a door: the body stays. start: see corpse() in pvp.js.
   function leave(id, { monkey, color, pose: last, lost }, start, torn = {}, pull = null) {
     if (!start) return;
     const starts = [start];
@@ -441,7 +461,7 @@ async function createGame(container, options) {
       who.monkey.damage?.lose(who.lost);
       who.pose.hands[arm] = null;
       corpses.addArm(mine ? net.id : id, arm, { color: who.color, wounds: who.monkey.damage?.list ?? [], start: c, hold: grip && { by, grips: [0, 1].map((k) => (k === h ? grip : null)), order: [h], time: 0.4 } });
-      if (place === "sandbox") tearArm(eyes, turn, arm);
+      if (seesIt(eyes)) tearArm(eyes, turn, arm);
       if (mine || by === net.id) for (const hand of [0, 1]) buzz(hand, 1, 350);
       if (mine) fade = Math.max(fade, 0.5);
     },
@@ -845,7 +865,8 @@ async function createGame(container, options) {
     const headNow = () => ({ x: state.pos.x + input.head.x, y: state.pos.y + input.head.y, z: state.pos.z + input.head.z });
     let headAt = headNow();
     if (!introActive) {
-      const pressed = gates.update(dt, fingers, headAt);
+      const pressed = gates.update(dt, fingers);
+      underDoors(headAt);
       playGateSounds(pressed);
       // Tell the room about a gate this player just opened or closed.
       gates.gates.forEach((g, i) => {

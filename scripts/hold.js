@@ -152,6 +152,11 @@ export function looseArm(i, grip, hand, shoulder, bodyQuat) {
   const pos = palm.sub(spot.clone().applyQuaternion(quat)), list = (v) => v.toArray().map(round);
   return { start: { p: list(pos), q: list(quat), v: [0, 0, 0] }, grip: gripOf({ b: TORSO, p: spot.toArray(), u: 1 }, hand, quat) };
 }
+// An arm that was cut off: it starts where it was, stretched from the shoulder to the hand.
+export function cutArm(i, hand, shoulder, bodyQuat) {
+  const quat = Q().setFromUnitVectors(V(i ? 1 : -1, 0, 0).applyQuaternion(bodyQuat), V().subVectors(hand, shoulder).normalize()).multiply(bodyQuat), list = (v) => v.toArray().map(round);
+  return { p: list(SHOULDERS[i].clone().applyQuaternion(quat).negate().add(shoulder)), q: list(quat), v: [0, 0, 0] };
+}
 // A hand that held an arm that is gone now holds the shoulder.
 export const shoulderGrip = (i, hand, quat) => gripOf({ b: TORSO, p: [(i ? 1 : -1) * 0.14, -0.22, 0.117], u: 1 }, hand, quat);
 

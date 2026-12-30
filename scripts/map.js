@@ -90,7 +90,7 @@ room("passage", [-25, 0], [FLOOR, -0.25], [24.25, 27.25], cold, { ambient: [0.2,
 // Hallway off the service passage, in the wall across from the gate, and the pump room at its end.
 room("annex", [-18.75, -15.75], [FLOOR, -1], [27.25, 27.75], cold);
 room("annex", [-18.75, -15.75], [FLOOR, -0.5], [27.75, 36], cold, { ambient: [0.2, 0.215, 0.235], ...boards });
-room("pump", [-24, -11.5], [FLOOR, 2], [36, 46], cold, { ambient: [0.18, 0.19, 0.2], ...boards });
+room("pump", [-29, -6], [FLOOR, 3.5], [36, 54], cold, { ambient: [0.18, 0.19, 0.2], ...boards });
 // Lower room, behind the lobby window.
 room("bay", [-11.5, 10], [FLOOR, 5], [13, 23], cold, { ambient: [0.172, 0.18, 0.19], ...boards });
 
@@ -104,6 +104,8 @@ fill([-9, -8.75], [0, 0.5], [8.5, 12.5]);
 fill([-12.5, -12], [3, 3.5], [0, 8]);
 for (const x of [-6, 3]) fill([x, x + 0.5], [4.5, 5], [13, 23]);
 for (const x of [-31, -36]) fill([x, x + 0.5], [3, 3.75], [9.5, 27.5]);
+for (const x of [-22.5, -13]) for (const z of [41, 48]) fill([x, x + 0.75], [FLOOR, 3.5], [z, z + 0.75]); // pump room
+for (const z of [41, 48]) fill([-29, -6], [3, 3.5], [z, z + 0.75]);
 fill([-27.5, -25], [FLOOR, DOCK], [15.5, 20.25], { floor: "concrete" });                       // loading dock
 room("doorway", [-3.5, -0.5], [FLOOR, -0.5], [23, 24.25], cold);                                    // gate of the lower room
 
@@ -169,9 +171,12 @@ const SHAPES = {
   container: [[0, 1.225, 0, 2.4, 2.45, 5.0]],
   crusher: [[0, 0.185, 0, 2.7, 0.37, 2.1], [1.42, 2.5, 0, 0.46, 5.0, 0.62], [-1.42, 2.5, 0, 0.46, 5.0, 0.62], [0, 5.0, 0, 3.5, 0.75, 0.8], [0, 3.12, 0, 2.28, 0.3, 1.8], [0, 4.0, 0, 0.7, 1.3, 0.7]],
   tank: [[0, 1.2, 0, 1.74, 2.4, 0.9], [0, 1.2, 0, 0.9, 2.4, 1.74], [0, 1.2, 0, 1.36, 2.4, 1.36], [0, 2.55, 0, 0.44, 0.34, 0.44]],
-  stand: [[0, 0.5, 0, 0.36, 1.0, 0.34]], pedestal: [[0, 0.38, 0, 1.9, 0.76, 0.8], [0, 0.38, 0, 0.8, 0.76, 1.9], [0, 0.38, 0, 1.45, 0.76, 1.45]], hall_lamp: [], sandbox_letters: [],
-  gate_button: [], wall_light: [], ceiling_light: [], spotlight: [], door_signal: []
+  stand: [[0, 0.5, 0, 0.36, 1.0, 0.34]], pedestal: [[0, 0.38, 0, 1.9, 0.76, 0.8], [0, 0.38, 0, 0.8, 0.76, 1.9], [0, 0.38, 0, 1.45, 0.76, 1.45]], sandbox_letters: [],
+  gate_button: [], wall_light: [], door_signal: [],
+  // Lamps: only the part that shines and its hood, not what it hangs from.
+  hall_lamp: [[0, 0.1, 0, 1.2, 0.2, 0.52], [0, 0.1, 0, 0.52, 0.2, 1.2], [0, 0.1, 0, 0.88, 0.2, 0.88]], ceiling_light: [[0, -0.045, 0, 1.32, 0.09, 0.92]], spotlight: [[0, 0.01, 0.4, 0.2, 0.3, 0.26]]
 };
+const NO_SHADE = ["hall_lamp", "ceiling_light", "spotlight"]; // these would only stand in their own light
 const KINDS = { keyboard: undefined, computer: undefined, pallet: "wood" }; // other models sound like metal
 // Place a model. yaw is in degrees: 0 faces south (+z), 90 east, 180 north, -90 west.
 export function prop(model, x, y, z, yaw = 0, options = {}) {
@@ -181,7 +186,7 @@ export function prop(model, x, y, z, yaw = 0, options = {}) {
   const c = Math.cos(rad(yaw)), s = Math.sin(rad(yaw));
   for (const [cx, cy, cz, sx, sy, sz] of options.shape ?? SHAPES[model]) {
     solid([x + (cx * c + cz * s) * scale, y + cy * scale, z + (cz * c - cx * s) * scale],
-      [(Math.abs(c) * sx + Math.abs(s) * sz) * scale, sy * scale, (Math.abs(s) * sx + Math.abs(c) * sz) * scale], { kind: model in KINDS ? KINDS[model] : "metal", shade: true });
+      [(Math.abs(c) * sx + Math.abs(s) * sz) * scale, sy * scale, (Math.abs(s) * sx + Math.abs(c) * sz) * scale], { kind: model in KINDS ? KINDS[model] : "metal", shade: !NO_SHADE.includes(model) });
   }
 }
 function shadow(x, y, z, w, d, yaw) { if ([0, LOFT, FLOOR, DOCK].some((v) => Math.abs(v - y) < 0.01)) SHADOWS.push({ x, y, z, w, d, yaw }); }
@@ -404,19 +409,28 @@ for (const s of [-1, 1]) block([-17.25 + s * 1.46, -2.02, 27.24], [0.08, 1.96, 0
 block([-17.25, -1.04, 27.24], [3.0, 0.08, 0.1], "dark", false);
 stripes([-17.25, FLOOR + 0.006, 27.5], [3.0, 0.012, 0.34]);
 for (const z of [30, 34]) panel(-17.25, -0.5, z, 2.4, true, 90);
-for (const x of [-21, -14.5]) { // two lamps hang low over the middle; the corners stay dim
-  prop("hall_lamp", x, -0.3, 40.5, 0);
-  glow(x, -0.5, 40.5, WARM_LIGHT, 13, 11, [0.8, 0.8], 0.85);
-  SHAFTS.push({ x, y: -0.38, z: 40.5, color: WARM_LIGHT, top: 0.62, wide: 1.4, high: 2.4 });
+// Big and mostly empty in the middle: something will live here one day.
+for (const x of [-25, -17.5, -9.5]) for (const z of [39, 46]) { // the lamps hang low; the corners and the back stay dim
+  prop("hall_lamp", x, 1.1, z, 0);
+  glow(x, 0.9, z, WARM_LIGHT, 24, 12, [0.8, 0.8], 0.88);
+  SHAFTS.push({ x, y: 1.02, z, color: WARM_LIGHT, top: 0.62, wide: 1.7, high: 3.3 });
 }
-for (const x of [-21.6, -18.9]) { // the tanks, each with a pipe up to the ceiling
-  prop("tank", x, FLOOR, 44.5, 180);
-  pipe([[x, FLOOR + 2.68, 44.5], [x, 2, 44.5]], 0.17, "greenpaint", { spacing: 1.6 });
+panel(-12, 3.5, 51.5, 3.2, true); prop("door_signal", -29, -1.4, 37.2, 90); glow(-28.65, -1.4, 37.2, "#ff3020", 0.4, 4);
+for (const x of [-14.4, -11.4, -8.4]) { // the tanks, each with a pipe up to the ceiling
+  prop("tank", x, FLOOR, 52.7, 180);
+  pipe([[x, FLOOR + 2.68, 52.7], [x, 3.5, 52.7]], 0.17, "greenpaint", { spacing: 2 });
 }
-pipe([[-23.55, 0.9, 36], [-23.55, 0.9, 46]], 0.32, "rust", { wall: [-1, 0, 0], reach: 0.45, spacing: 3.4 });
-stockedRack(-12.05, FLOOR, 43.6, -90, 2);
-prop("pallet", -13.2, FLOOR, 37.2, 4); crate(-13.2, FLOOR + 0.15, 37.2, 0.95, 7);
-barrel(-22.9, FLOOR, 37.0, "yellowpaint"); barrel(-23.2, FLOOR, 37.75, "bluepaint", 40);
+pipe([[-28.55, 1.9, 36], [-28.55, 1.9, 54]], 0.32, "rust", { wall: [-1, 0, 0], reach: 0.45, spacing: 3.4 });
+pipe([[-6.45, 1.4, 36], [-6.45, 1.4, 54]], 0.34, "rust", { wall: [1, 0, 0], reach: 0.45, spacing: 3.6 });
+ramp([-29, -26.75], 44.5, 0, 38, FLOOR); // up to the walkway
+crate(-28.2, 0, 53.2, 0.95, 6); crate(-27.3, 0, 53.35, 0.7, -10); barrel(-18, 0, 53.4, "bluepaint");
+prop("container", -7.75, FLOOR, 45.2, 0, { paint: "greenpaint" });
+crate(-8.1, FLOOR, 41.9, 1.0, 5); crate(-7.2, FLOOR, 41.6, 0.8, -8); crate(-9.6, FLOOR, 48.4, 0.9, 12);
+stockedRack(-12.2, FLOOR, 36.68, 0, 2); stockedRack(-9.0, FLOOR, 36.68, 0, 1, true);
+prop("cabinet", -21.4, FLOOR, 36.45, 0, { paint: "bluepaint" }); prop("cabinet", -23.0, FLOOR, 36.45, 0, { paint: "bluepaint" });
+prop("pallet", -20.6, FLOOR, 50.4, 4); crate(-20.6, FLOOR + 0.15, 50.4, 0.95, 7);
+prop("pallet", -24.3, FLOOR, 43.4, -8); prop("chest", -24.9, FLOOR, 47.6, 80);
+barrel(-23.9, FLOOR, 50.9, "yellowpaint"); barrel(-24.6, FLOOR, 50.4, "redpaint", 40); barrel(-24.4, FLOOR, 51.2, "rust"); fallenBarrel(-15.9, FLOOR, 38.6, "rust", 62);
 
 // ================= Lower room =================
 for (const [x, z, power] of [[-7.6, 15.6, 6], [-1, 15.6, 7], [6.4, 15.6, 6], [-4.4, 20.2, 6], [6.4, 20.2, 6]]) panel(x, 5, z, power, true);
@@ -426,7 +440,8 @@ crate(-0.55, FLOOR, 14.3, 1.0, 6); crate(-0.5, FLOOR, 15.45, 0.8, -8); crate(-0.
 pipe([[-11.1, 3.4, 13], [-11.1, 3.4, 23]], 0.26, "rust", { wall: [-1, 0, 0], reach: 0.4, spacing: 3.2 });
 // Grating walkways: the catwalk in the lobby, one along the south wall, one across to the window. The ramp leads up to them.
 ramp([8, 10], 21, 0, 14.5, FLOOR);
-export const WALKWAYS = [{ x: [-7, 5], z: [10.3, 11.5], top: LOFT }, { x: [-9, 8], z: [21, 23], top: 0 }, { x: [1.75, 3.25], z: [13, 21], top: 0 }];
+export const WALKWAYS = [{ x: [-7, 5], z: [10.3, 11.5], top: LOFT }, { x: [-9, 8], z: [21, 23], top: 0 }, { x: [1.75, 3.25], z: [13, 21], top: 0 },
+  { x: [-29, -26.75], z: [44.5, 54], top: 0 }, { x: [-26.75, -17], z: [51.75, 54], top: 0 }]; // the last two: pump room
 for (const { x, z, top } of WALKWAYS) {
   const xc = (x[0] + x[1]) / 2, zc = (z[0] + z[1]) / 2, w = x[1] - x[0], d = z[1] - z[0], wide = w > d;
   solid([xc, top - 0.06, zc], [w, 0.12, d], { kind: "metal", grating: true });
@@ -435,7 +450,7 @@ for (const { x, z, top } of WALKWAYS) {
   const n = Math.floor((wide ? w : d) / 1.5);
   for (let i = 1; i < n; i++) wide ? block([x[0] + (w * i) / n, top - 0.12, zc], [0.06, 0.1, d - 0.2], "black", false) : block([xc, top - 0.12, z[0] + (d * i) / n], [w - 0.2, 0.1, 0.06], "black", false);
 }
-for (const [x, z] of [[-8.9, 21.1], [-4.6, 21.1], [0, 21.1], [6.9, 21.1], [1.85, 17.2], [3.15, 17.2]]) {
+for (const [x, z] of [[-8.9, 21.1], [-4.6, 21.1], [0, 21.1], [6.9, 21.1], [1.85, 17.2], [3.15, 17.2], [-26.85, 47], [-26.85, 51.85], [-22, 51.85], [-17.1, 51.85]]) {
   block([x, (FLOOR - 0.2) / 2, z], [0.13, -0.2 - FLOOR, 0.13], "black");
   block([x, FLOOR + 0.015, z], [0.34, 0.03, 0.34], "black", false);
 }
@@ -445,13 +460,14 @@ barrel(6.9, FLOOR, 13.6, "bluepaint"); barrel(6.2, FLOOR, 13.55, "rust", 40);
 
 // ================= Sliding gates =================
 // Touch the green button on either side to open or close one. width runs along the wall.
-function gate(id, x, z, yaw, width, buttons) {
-  const height = 2.5, along = yaw === 0;
+function gate(id, x, z, yaw, width, buttons, height = 2.5) {
+  const along = yaw === 0;
   const box = { centre: { x, y: FLOOR + height / 2, z }, half: { x: along ? width / 2 : 0.06, y: height / 2, z: along ? 0.06 : width / 2 } };
   GATES.push({ id, x, y: FLOOR, z, yaw: rad(yaw), width, height, box, buttons: buttons.map(([face, bx, by, bz]) => ({ face, x: bx, y: by, z: bz })) });
   for (const [face, bx, by, bz] of buttons) prop("gate_button", bx, by, bz, OUT[face][2], { paint: "green_light", shape: [[0, 0, 0.035, 0.2, 0.26, 0.07]] });
 }
 gate("south", -2, 24.05, 0, 3, [["+x", -3.5, FLOOR + 1.15, 23.45], ["+z", -4.0, FLOOR + 1.15, 24.25]]);
+gate("pump", -17.25, 27.5, 0, 3, [["-z", -19.2, FLOOR + 1.15, 27.25], ["+x", -18.75, FLOOR + 1.15, 28.3]], 2); // slides up into the wall above it
 glow(-2, -0.8, 23.4, COOL_LIGHT, 1.6, 5);
 block([-2, -0.54, 23.4], [1.3, 0.08, 0.3], "black", false); block([-2, -0.585, 23.4], [1.2, 0.02, 0.2], "light", false);
 for (const [y, shift] of [[-0.425, 0], [-0.285, 0.21]]) stripes([-2, y, 22.985], [3.1, 0.14, 0.03], shift);

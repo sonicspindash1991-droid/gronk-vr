@@ -71,20 +71,30 @@ export const SPLASH_BOXES = [...STILL_BOXES, ...PLATFORM_BOXES, DOOR_BOX];
 // ================= Levels =================
 // Long slabs that lie in the water at any angle. The sizes were measured in a recording of the pool this map is based on.
 export const TILE = 0.6;  // size of a tile on the floor and on the platforms, in metres
+// After level 3 everything gets harder with every level, quickly at first, then slower, and it never quite stops: 0 up to level 3, 0.18 on 4, 0.45 on 6, 0.63 on 8, 0.83 on 12.
+export const hard = (level) => (level <= 3 ? 0 : 1 - Math.exp((3 - level) / 5));
+const mix = ([easy, worst], level) => easy + (worst - easy) * hard(level);
+// A platform that sinks. [up to level 3, where it goes from there]: seconds until a touched one goes, how long that takes, and seconds until it is back.
+const SINKS = { WAIT: [1, 0.45], FALL: [2, 1.2], BACK: [8, 13] };
+export const sinkOf = (level) => ({ WAIT: mix(SINKS.WAIT, level), FALL: mix(SINKS.FALL, level), BACK: mix(SINKS.BACK, level), DEEP: 2.6 }); // DEEP: metres
+// Undertow and somebody in the water: metres per second she comes at, the least and most seconds that takes, and the least when they only just got away from her.
+const HUNTS = { SPEED: [11, 21], LEAST: [2.8, 1.5], MOST: [4.6, 2.3], AGAIN: [1.6, 0.9] };
+export const huntOf = (level) => ({ SPEED: mix(HUNTS.SPEED, level), LEAST: mix(HUNTS.LEAST, level), MOST: mix(HUNTS.MOST, level), AGAIN: mix(HUNTS.AGAIN, level) });
 export const LEVELS = {
   WIDE: [8, 10], LONG: [18, 31],  // how big a platform is on level 1, in tiles
   SHORT: 10,                      // where nothing longer fits it may be this short
   TRIES: 5000,                    // how many spots are tried; more = fuller
-  SMALLER: 0.035,                 // they shrink by this share each level...
-  LEAST: 0.75,                    // ...down to this
+  SMALLER: 0.035,                 // they shrink by this share each level up to level 3
+  SIZE: [0.93, 0.58],             // and from there on they go from this share to this one
   GAP: 2.5, WIDER: 0.12,          // there is never less water between two platforms than this, in metres, and how much more each level
-  WIDEST: 3.0,                    // but never more than this
+  WIDEST: 2.65,                   // but never more than this: with more, finding a way across takes so long that the game stutters
   REACH: 3.8,                     // no jump on the way across has to be longer than this: a jump on a PC is about 4 m long
   EASY: 5,                        // the way across avoids running further than this over one platform
-  RUN: 8,                         // and where it still has to run further than this, that platform never sinks (level 2) or is cut in two (from level 3 on)
+  RUN: [8, 5.4], // [up to level 3, where it goes from there]
+                                      // and where it still has to run further than this, that platform never sinks (level 2) or is cut in two (from level 3 on)
   CUT: 2.5,                       // metres of water between those two
   FIRST: 0.55,                    // the share of platforms with a dark border on level 2
-  STAYS: [0.2, 0.03, 0.08]        // the same on level 3, how much less each level after that, and the least
+  STAYS: [0.2, 0.02]              // the same on level 3, and where it goes from there
 };
 // Random numbers that are the same for everybody who starts with the same seed.
 function dice(seed) {
@@ -124,7 +134,7 @@ const deck = (from, to) => ({ ...slab((HALL.x[0] + HALL.x[1]) / 2, (from + to) /
 export const START = deck(WATER.z[1], HALL.z[1]), END = deck(HALL.z[0], WATER.z[0]);
 
 function attempt(level, seed) {
-  const rand = dice(seed), small = Math.max(LEVELS.LEAST, 1 - LEVELS.SMALLER * (level - 1)), gap = Math.min(LEVELS.WIDEST, LEVELS.GAP + LEVELS.WIDER * (level - 1)), all = [];
+  const rand = dice(seed), small = level < 3 ? 1 - LEVELS.SMALLER * (level - 1) : mix(LEVELS.SIZE, level), gap = Math.min(LEVELS.WIDEST, LEVELS.GAP + LEVELS.WIDER * (level - 1)), all = [];
   const tiles = ([lo, hi]) => Math.max(5, Math.round((lo + (hi - lo) * rand()) * small)), [x0, x1] = [HALL.x[0] + 0.8, HALL.x[1] - 0.8], [z0, z1] = [WATER.z[0] + 2, WATER.z[1] - 2];
   // Pick a free spot and put the longest platform there that fits. Of a few of those, the one that lies closest to the others is kept, so little water is wasted.
   // Platforms that lie close together point roughly the same way, and that way drifts from one end of the hall to the other.
@@ -151,16 +161,16 @@ function attempt(level, seed) {
       break;
     }
   }
-  const [most, less, floor] = LEVELS.STAYS, share = level < 3 ? LEVELS.FIRST : Math.max(floor, most - less * (level - 3));
+  const share = level < 3 ? LEVELS.FIRST : mix(LEVELS.STAYS, level), most = mix(LEVELS.RUN, level);
   if (!wayAcross(all)) return null;
   for (const p of all) p.stays = level < 2 || rand() < share;
   // On the way across nobody has to run far over something that sinks.
   for (let i = 0; i < 12; i++) {
-    const long = wayAcross(all).filter(({ p, run }) => run > LEVELS.RUN && !p.stays);
+    const long = wayAcross(all).filter(({ p, run }) => run > most && !p.stays);
     if (!long.length) break;
     for (const { p } of long) {
       const d = (p.d - LEVELS.CUT) / 2;
-      if (level < 3 || d < 2.8 || all.length >= MOST) { p.stays = true; continue; }
+      if (level < 3 || d < 2.2 || all.length >= MOST) { p.stays = true; continue; }
       const halves = [-1, 1].map((k) => { const at = toWorld(p, 0, (k * (d + LEVELS.CUT)) / 2); return Object.assign(slab(at.x, at.z, p.w, d, p.a), { stays: false }); });
       const at = all.indexOf(p);
       all.splice(at, 1, ...halves);

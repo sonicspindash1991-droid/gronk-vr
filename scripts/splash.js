@@ -5,13 +5,12 @@
 import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
 import { BITE, SWIM, Undertow, heldAt, throwOf } from "./undertow.js";
-import { DECK, HALL, MID, PILLAR, PILLARS, PLATFORM, PLATFORM_BOXES, WATER, isOn, layout, partOf, placePlatform, setRise, startSpot, waterAt, waterLevel } from "./splash_map.js";
+import { DECK, HALL, MID, PILLAR, PILLARS, PLATFORM, PLATFORM_BOXES, WATER, huntOf, isOn, layout, partOf, placePlatform, setRise, sinkOf, startSpot, waterAt, waterLevel } from "./splash_map.js";
 import { clockWords, createRound } from "./splash_round.js";
 import { createPool } from "./splash_view.js";
 import { createBlood } from "./blood.js";
 
-export const SINK = { WAIT: 1, FALL: 2, BACK: 8, DEEP: 2.6 };  // seconds until a touched platform goes, how long it takes, seconds until it is back, metres
-export const HUNT = { SPEED: 11, LEAST: 2.8, MOST: 4.6, AGAIN: 1.6, ANGRY: 6, REST: 0.2, CATCH: 1.6 }; // you are in the water: metres per second she comes at, the least and most seconds that takes, the least when you got away less than ANGRY seconds ago, how long you have to stand on something dry until she gives up, and how close she has to be
+export const HUNT = { ANGRY: 6, REST: 0.2, CATCH: 1.6 }; // you are in the water: she is quicker when you got away less than ANGRY seconds ago; how long you have to stand on something dry until she gives up, and how close she has to be. How fast she is: huntOf() in splash_map.js
 export const FLOOD = { RISE: 1.25, TIME: 2.6, LATE: 3.6 };       // time is over: how far the water comes up, in how many seconds, and when she takes whoever is still dry
 const TOUCH = 0.06;        // a body this deep in the water is swimming
 const BODY = 0.56;         // from the eyes to the bottom of a gronk
@@ -30,6 +29,7 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
   const blood = createBlood(scene, { hit: nav.hit, floor: ground }, 3);
   const actors = [];                       // Undertow herself, and more of her when several players are in the water
   let here = false, synced = false, left = null, since = 0, told = 0, built = "", level = [], mine = "", stray = 0, clock = 0, wake = 0, rise = 0, shut = 0, lastPhase = "idle", handAge = [1, 1], handWas = [1, 1], seen = null;
+  let SINK = sinkOf(1), quick = huntOf(1);  // how fast platforms sink and how fast she is on this level
   const sinking = new Map();               // platform -> seconds since it was touched
   const attacks = new Map();               // player id -> attack
   const hunts = new Map();                 // player id -> { at: where she is, time, whole: seconds until she has them, actor }
@@ -57,6 +57,7 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
   function build() {
     built = round.key;
     level = layout(round.now.level, round.now.seed);
+    SINK = sinkOf(round.now.level); quick = huntOf(round.now.level);
     sinking.clear();
     PLATFORM_BOXES.forEach((_, i) => placePlatform(i, level[i]));
     view.setLevel(level, round.now.level);
@@ -74,7 +75,7 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
       if (t > SINK.WAIT + SINK.BACK + SINK.FALL) { sinking.delete(i); placePlatform(i, level[i]); view.sink(i, 0, 0); continue; }
       sinking.set(i, t);
       placePlatform(i, level[i], down);
-      view.sink(i, down, t < SINK.WAIT ? 0.35 + 0.65 * t : 0);
+      view.sink(i, down, t < SINK.WAIT ? 0.35 + (0.65 * t) / SINK.WAIT : 0);
       if (t0 < SINK.WAIT && t >= SINK.WAIT) { const { x, z, corners } = level[i]; sound("splash.wav", V(x, WATER.y, z), { loud: 0.3, pitch: 0.62 }); for (const o of corners) view.ripple(o.x, o.z, 1.8, 1.3); }
     }
   }
@@ -96,7 +97,7 @@ export function createSplash({ scene, model, nav, corpses, others, me, bitten, s
     const { x, z } = me.head, main = actors[0], free = main && !main.attack && !main.prey && main.visible;
     let from = free ? { x: main.at.x, z: main.at.z } : { x: x + (x > MID ? -12 : 12), z: z - 12 }, far = Math.hypot(x - from.x, z - from.z);
     if (far > FARTHEST) { const k = FARTHEST / far; from = { x: x + (from.x - x) * k, z: z + (from.z - z) * k }; far = FARTHEST; } // from the other end of the hall she takes a short cut nobody sees
-    const t = Math.min(HUNT.MOST, Math.max(clock - escaped < HUNT.ANGRY ? HUNT.AGAIN : HUNT.LEAST, far / HUNT.SPEED)), short = (v) => Math.round(v * 100) / 100, data = { f: [short(from.x), short(from.z)], t: short(t) };
+    const t = Math.min(quick.MOST, Math.max(clock - escaped < HUNT.ANGRY ? quick.AGAIN : quick.LEAST, far / quick.SPEED)), short = (v) => Math.round(v * 100) / 100, data = { f: [short(from.x), short(from.z)], t: short(t) };
     me.send("swim", data);
     chase(me.id, data);
     say("JUMP OUT!", "#ff5a48");

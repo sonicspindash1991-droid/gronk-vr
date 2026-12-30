@@ -344,6 +344,13 @@ export function createCorpses({ scene, makeBody, handsOf, jointsOf }) {
       piece.hold = null;
       piece.place(from.pos, from.quat, from.v, V(from.v.z, 0, -from.v.x), piece.arms.map((arm) => arm?.now.clone() ?? null));
     },
+    // Something moves into them: they have to get out of its way.
+    nudge({ min, max }) {
+      for (const { pieces } of all.values()) for (const piece of pieces) {
+        const { x, y, z } = piece.pose.headPos;
+        if (x > min.x - 0.7 && x < max.x + 0.7 && z > min.z - 0.7 && z < max.z + 0.7 && y > min.y - 1.2 && y < max.y) { piece.awake = true; piece.still = 0; }
+      }
+    },
     // An explosion at p throws them about.
     blast(p, reach = 4) {
       for (const { pieces } of all.values()) for (const piece of pieces) {

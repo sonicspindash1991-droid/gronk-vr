@@ -4,13 +4,14 @@
 //   "rip" { t, m: 1 = head, 2 = in half, 3 = an arm }, "punch" { t, b, p, n: the spot on the body (damage.js), d: direction, s: strong? },
 // From the gronk: "held" { by, g: both grips, o: which came first }, "loose" {} (got free), "splat" { p, n, k: which kill sound, c }, "torn" { by, m, s: side, k, g, a, l: hands, c },
 //   "arm" { by, i: 0 = left, 1 = right, h: the hand that has it now, g: how, c: where it is } (an arm came off, still alive),
+//   "arm" and "torn" also come from somebody under a closing door, on every map: by is "door" then and nobody holds the pieces,
 //   "hurt" { by, w: all wounds, i: the newest, s, k: kill sound or -1 = alive, c }, "wounds" { w, a: which arms are gone } (for newcomers, and when healed). c: where the corpse starts, { p, q, v }.
 import { Quaternion } from "three";
 import { inPvp } from "./map.js";
 import { bodyOf, settle } from "./walk.js";
 import { depenetrate } from "./locomotion.js";
 import { addWound, packWounds, unpackSpot, unpackWounds } from "./damage.js";
-import { ARM_L, BODY, HOLD, SHOULDERS, aimTurn, createLimpArms, follow, gripOf, looseArm, packGrip, palmOf, pcArm, pcGrips, pcReach, shoulderGrip, shoulderOf, solve, spotAhead, spotNear, unpackGrip } from "./hold.js";
+import { ARM_L, BODY, HOLD, SHOULDERS, aimTurn, createLimpArms, cutArm, follow, gripOf, looseArm, packGrip, palmOf, pcArm, pcGrips, pcReach, shoulderGrip, shoulderOf, solve, spotAhead, spotNear, unpackGrip } from "./hold.js";
 
 export const GRAB = {
   ANSWER: 1.5,       // seconds to wait for the other player's game to agree
@@ -302,6 +303,23 @@ export function createPvp({ me, others, vector, onDeath, onPunch = () => {}, onH
         knock([dir.x / flat, 0, dir.z / flat], strong, mix(BLAST.PUSH), mix(BLAST.LIFT));
       }
       onHurt("", wounds, { newest, strong, kind, by: "boom", c, mode });
+    },
+    // A door came down on me. On an arm: that is off. turn: which way my body faces.
+    cut(i, turn) {
+      const hand = me.pose.hands[i];
+      if (lost[i] || !hand) return;
+      const c = cutArm(i, hand.pos, shoulderOf(i, me.pose.headPos, turn, null), turn);
+      lost[i] = true;
+      me.send("arm", { by: "door", i, h: 0, g: null, c });
+      onArm("", { arm: i, by: "door", h: 0, g: null, c });
+      onChange();
+    },
+    // On the rest of me: cut in half.
+    crush() {
+      const kind = 2, c = corpse(still), grips = [null, null];
+      me.send("torn", { by: "door", m: 2, s: 1, k: kind, g: grips, a: 0, l: 1, c });
+      over();
+      onDeath({ kind, p: me.pose.headPos, n: null, c, torn: { mode: 2, side: 1, by: "door", grips, hands: [0, 1] } });
     },
     // Somebody new came in: show them my wounds.
     introduce() { if (wounds.length || lost[0] || lost[1]) show(); },
