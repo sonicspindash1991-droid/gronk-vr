@@ -78,6 +78,12 @@ const PICTURES = {
     ctx.strokeStyle = "#17150f"; ctx.lineWidth = 3; ctx.strokeRect(4.5, 4.5, w - 9, h - 9);
     text("WIP", w / 2, 28, 34, "#17150f"); text("OPENS LATER", w / 2, 54, 13, "#17150f");
   }),
+  canteen: () => pixels(170, 42, "#101113", (ctx, text, w, h) => { dottedFrame(ctx, w, h); text("CANTEEN", w / 2, h / 2 + 1, 26); }),
+  menu: () => pixels(250, 120, "#0c0c0d", (ctx, text, w, h) => {
+    dottedFrame(ctx, w, h); text("MENU", w / 2, 21, 22, "#ffc93c");
+    text("TODAY", 22, 48, 15, "#fff", "left"); text("STEW", w - 22, 48, 15, "#8dff5a", "right"); text("TOMORROW", 22, 68, 15, "#fff", "left"); text("STEW", w - 22, 68, 15, "#8dff5a", "right");
+    text("do not ask what is in it", w / 2, 97, 12, "#a5a5a5");
+  }),
   lower: () => pixels(170, 42, "#101113", (ctx, text, w, h) => { dottedFrame(ctx, w, h); text("LOWER LEVEL", w / 2, h / 2 + 1, 20); })
 };
 const cache = new Map();
