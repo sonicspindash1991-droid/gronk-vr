@@ -72,7 +72,7 @@ import { applyAtmosphere } from "./scripts/world.js";
 import { createPool } from "./scripts/splash_view.js";
 import { layout, partOf } from "./scripts/splash_map.js";
 import { createRictus, loadRictus, setEars } from "./scripts/rictus.js";
-import { createVigil, loadVigil } from "./scripts/vigil.js";
+import { VIGIL, createVigil, loadVigil } from "./scripts/vigil.js";
 import { careForSound, loadSounds, soundContext, unlockSound } from "./scripts/sound.js";
 import { createDummies } from "./scripts/dummies.js";
 import { loadMonkey } from "./scripts/monkey.js";
@@ -170,7 +170,7 @@ try {
   ]);
   const vigil = createVigil(scene, { model: await angel, nav: rictus.nav, gateOpen: (i) => gates.gates[i].open > 0.85 });
   dummies = createDummies(scene, monkey, camera, rictus, vigil);
-  // Vigil: your camera is the one that looks at it, and then it hunts every dummy.
+  // Vigil: your camera is the one that looks at it, and then it hunts every dummy that is close to it.
   const seenBy = new THREE.Frustum();
   function updateVigil(dt) {
     if (!vigil) return;
@@ -178,7 +178,7 @@ try {
     seenBy.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const looks = Math.hypot(c.x - self.x, c.z - self.z) < 45 && vigil.inView(seenBy, c);
     vigil.look("camera", looks);
-    if (looks) for (const d of dummies.list) vigil.marked.add(d.id);
+    if (looks) for (const d of dummies.list) if (Math.hypot(d.x - self.x, d.z - self.z) < VIGIL.WAKE) vigil.marked.add(d.id);
     vigil.update(dt, dummies.list.filter((d) => rictus.victim?.id !== d.id && !d.dead), true, true, true);
   }
   const spawnButton = document.getElementById("dummy");

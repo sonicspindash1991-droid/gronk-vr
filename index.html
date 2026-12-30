@@ -32,7 +32,7 @@
   - Blood splashes and puddles: scripts/blood.js; dents and wounds on a gronk that was punched: scripts/damage.js
   - Prop models: models/ (made by tools/make_models.py; the game does not need tools/)
   - Movement feel in VR and body collision: TUNING in scripts/locomotion.js
-  - Playing on a PC: movement feel is WALK in scripts/walk.js; keys, mouse, hands and view: scripts/desktop.js
+  - Playing on a PC: movement feel is WALK in scripts/walk.js; keys, mouse, controller buttons, hands and view: scripts/desktop.js; reading the controller: scripts/gamepad.js
   - Arms, fingers, thumb and body tilt: the values at the top of scripts/monkey.js
   - File names of the model, sounds and textures: scripts/assets.js
   VR only starts from a web address that begins with https:// (or localhost),
@@ -77,7 +77,7 @@
   #pause .buttons { width: min(100%, 340px); }
   #pause .play { font-size: 44px; }
   .keys { display: grid; grid-template-columns: auto auto; gap: 8px 16px; margin: 0; align-items: baseline; }
-  .keys dt { text-align: right; } .keys dd { margin: 0; text-align: left; }
+  .keys dt { text-align: right; white-space: nowrap; } .keys dd { margin: 0; text-align: left; }
   @media (prefers-reduced-motion: reduce) { .button, #controls { transition: none; } }
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@400;500&display=swap">
@@ -91,10 +91,11 @@
   <div id="prompt" hidden><kbd>E</kbd> to Interact</div>
   <div id="controls" hidden><kbd>WASD</kbd> move &nbsp; <kbd>Space</kbd> jump, and again at a wall to bounce &nbsp; <kbd>1</kbd> wave</div>
   <div id="typing" hidden>Type on your keyboard
-    <button type="button" data-key="OPTION1"><kbd>F1</kbd> Option 1</button>
-    <button type="button" data-key="OPTION2"><kbd>F2</kbd> Option 2</button>
-    <button type="button" data-key="OPTION3"><kbd>F3</kbd> Option 3</button>
-    <button type="button"><kbd>Esc</kbd> Leave</button>
+    <button type="button" data-key="OPTION1"><kbd data-pad="l1">F1</kbd> Option 1</button>
+    <button type="button" data-key="OPTION2"><kbd data-pad="r1">F2</kbd> Option 2</button>
+    <button type="button" data-key="OPTION3"><kbd data-pad="triangle">F3</kbd> Option 3</button>
+    <button type="button"><kbd data-pad="circle">Esc</kbd> Leave</button>
+    <span id="typing-pad" hidden>Direction buttons: choose</span>
   </div>
 </div>
 <div id="pause" hidden>
@@ -112,6 +113,7 @@
     <dt>Right-click or <kbd>Q</kbd></dt><dd>As Rictus: punch</dd>
     <dt>Hold <kbd>R</kbd>, <kbd>T</kbd> or <kbd>G</kbd></dt><dd>As Rictus, holding a gronk or a corpse: pull its head off, tear it in half, or pull off an arm</dd>
     <dt><kbd>Esc</kbd></dt><dd>Let go of the mouse</dd>
+    <dt>Controller</dt><dd>Sticks: move and look. ✕ / A: jump. □ / X: use. △ / Y: wave. R2: pick up and throw. R1: punch.<br>Holding a gronk: L1 head, L2 in half, ○ / B arm. Options / Menu: pause</dd>
   </dl>
 </div>
 <div id="menu">
@@ -126,7 +128,7 @@
     <p id="note" class="note" role="status" hidden></p>
     <footer>
       <p>In VR: push off the floor and walls with your hands to move. Swing down fast to jump. The right stick turns you.</p>
-      <p id="pc-keys" hidden>On a PC: WASD to move, mouse to look, Space to jump. Press Space again against a wall to bounce off it.</p>
+      <p id="pc-keys" hidden>On a PC: WASD to move, mouse to look, Space to jump. Press Space again against a wall to bounce off it. A PlayStation or Xbox controller works too: sticks to move and look, ✕ or A to jump.</p>
       <p>If you allow the microphone, players in your online room can hear you, and your gronk's mouth moves when you talk. The game never records you. You can mute yourself on the computer's Voice page.</p>
       <p>Voice chat connects players directly, so someone in your room could find out your internet (IP) address. Turn voice chat off before joining strangers if you don't want that.</p>
     </footer>
