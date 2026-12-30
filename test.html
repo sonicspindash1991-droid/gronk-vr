@@ -43,7 +43,7 @@
   <b>Mouse</b> look (click first, Esc to let go)<br>
   <b>Arrows</b> look<br>
   <b>C</b> force mouse unlock (press again to lock)<br>
-  <b>F</b> press the door button (lower room)<br>
+  <b>F</b> press the nearest door button<br>
   <b>G</b> smash the nearest window (<b>Shift+G</b>: hard)<br>
   <b>M</b> to the next map (SANDBOX, DON'T SPLASH)<br>
   <b>L</b> other platforms (DON'T SPLASH)<br>
@@ -189,7 +189,7 @@ try {
     fly(dt);
     camera.updateMatrixWorld();
     computer.update(dt, [null, null]);
-    playGateSounds(gates.update(dt, pushDoor ? [gates.gates[0].gate.buttons[0]] : [], null)); // F puts a pretend hand on the button
+    playGateSounds(gates.update(dt, pushDoor ? [gates.gates.flatMap((g) => g.gate.buttons).sort((a, b) => camera.position.distanceTo(a) - camera.position.distanceTo(b))[0]] : [], null)); // F puts a pretend hand on the button
     pushDoor = false;
     glass.update(dt);
     if (smashWindow) { // as if somebody jumped through it, away from the camera
