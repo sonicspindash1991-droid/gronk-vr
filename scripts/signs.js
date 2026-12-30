@@ -84,6 +84,7 @@ const PICTURES = {
     text("TODAY", 22, 48, 15, "#fff", "left"); text("STEW", w - 22, 48, 15, "#8dff5a", "right"); text("TOMORROW", 22, 68, 15, "#fff", "left"); text("STEW", w - 22, 68, 15, "#8dff5a", "right");
     text("do not ask what is in it", w / 2, 97, 12, "#a5a5a5");
   }),
+  upper: () => pixels(170, 42, "#101113", (ctx, text, w, h) => { dottedFrame(ctx, w, h); text("UPPER LEVEL", w / 2, h / 2 + 1, 20); }),
   lower: () => pixels(170, 42, "#101113", (ctx, text, w, h) => { dottedFrame(ctx, w, h); text("LOWER LEVEL", w / 2, h / 2 + 1, 20); })
 };
 const cache = new Map();
