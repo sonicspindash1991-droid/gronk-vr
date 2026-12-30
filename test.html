@@ -72,6 +72,7 @@ import { applyAtmosphere } from "./scripts/world.js";
 import { createPool } from "./scripts/splash_view.js";
 import { layout, partOf } from "./scripts/splash_map.js";
 import { createRictus, loadRictus, setEars } from "./scripts/rictus.js";
+import { createVigil, loadVigil } from "./scripts/vigil.js";
 import { careForSound, loadSounds, soundContext, unlockSound } from "./scripts/sound.js";
 import { createDummies } from "./scripts/dummies.js";
 import { loadMonkey } from "./scripts/monkey.js";
@@ -163,11 +164,23 @@ function fly(dt) {
 }
 
 try {
-  const gates = createGates(), gronk = loadMonkey(assets), monster = loadRictus();
+  const gates = createGates(), gronk = loadMonkey(assets), monster = loadRictus(), angel = loadVigil();
   const [{ mirror, gateMeshes, glass, keys, update }, rictus, monkey] = await Promise.all([
     buildWorld(scene, gronk, monster), createRictus(scene, { model: monster, gateOpen: (i) => gates.gates[i].open > 0.85 }), gronk
   ]);
-  dummies = createDummies(scene, monkey, camera, rictus);
+  const vigil = createVigil(scene, { model: await angel, nav: rictus.nav, gateOpen: (i) => gates.gates[i].open > 0.85 });
+  dummies = createDummies(scene, monkey, camera, rictus, vigil);
+  // Vigil: your camera is the one that looks at it, and then it hunts every dummy.
+  const seenBy = new THREE.Frustum();
+  function updateVigil(dt) {
+    if (!vigil) return;
+    const { self } = vigil, c = camera.position;
+    seenBy.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const looks = Math.hypot(c.x - self.x, c.z - self.z) < 45 && vigil.inView(seenBy, c);
+    vigil.look("camera", looks);
+    if (looks) for (const d of dummies.list) vigil.marked.add(d.id);
+    vigil.update(dt, dummies.list.filter((d) => rictus.victim?.id !== d.id && !d.dead), true, true, true);
+  }
   const spawnButton = document.getElementById("dummy");
   spawnButton.onclick = () => {
     spawnButton.blur(); // so the space bar and Enter do not press it again
@@ -202,7 +215,8 @@ try {
       smashWindow = null;
     }
     dummies.update(dt);
-    rictus.update(dt, dummies.list);
+    rictus.update(dt, dummies.list.filter((d) => vigil?.victim?.id !== d.id && !d.dead));
+    updateVigil(dt);
     if (soundContext()) { careForSound(); setEars(soundContext(), camera.position, camera.quaternion); }
     if (nextLevel) { nextLevel = false; level = (level % 8) + 1; pool.setLevel(layout(level, 1 + Math.floor(Math.random() * 1e6)), level); }
     if (placeOf(camera.position.x) !== place) applyAtmosphere(scene, place = placeOf(camera.position.x));
@@ -214,9 +228,9 @@ try {
     }
     renderer.render(scene, camera);
     const { x, y, z } = camera.position;
-    where.textContent = `x ${x.toFixed(1)}   y ${y.toFixed(1)}   z ${z.toFixed(1)}   Rictus: ${DOING[rictus.self.state]}`;
+    where.textContent = `x ${x.toFixed(1)}   y ${y.toFixed(1)}   z ${z.toFixed(1)}   Rictus: ${DOING[rictus.self.state]}${vigil ? `   Vigil: ${{ still: "a statue", awake: vigil.self.moving ? "running" : "frozen", kill: "breaking a neck" }[vigil.self.state]}` : ""}`;
   });
-  if (["localhost", "127.0.0.1"].includes(location.hostname)) window.__test = { renderer, rictus, dummies, camera, scene, gates, setFree, get audio() { return soundContext(); }, look(y, p) { yaw = y; pitch = p; } };
+  if (["localhost", "127.0.0.1"].includes(location.hostname)) window.__test = { renderer, vigil, rictus, dummies, camera, scene, gates, setFree, get audio() { return soundContext(); }, look(y, p) { yaw = y; pitch = p; } };
 } catch (error) {
   console.error(error);
   status.textContent = "The map could not load. Refresh to retry; the browser console (F12) says what went wrong.";
