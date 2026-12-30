@@ -1,5 +1,7 @@
 // Every picture and piece of writing in the map, drawn on canvases. Change the words here.
 import * as THREE from "three";
+import { retry } from "./retry.js";
+import assets from "./assets.js";
 
 // A small canvas shown with hard pixel edges, like an old monitor.
 function pixels(w, h, background, draw) {
@@ -84,10 +86,12 @@ export function picture(name) {
   return cache.get(name);
 }
 // Glowing podium label, as wide as the words need. outline: a dark edge, so it stands out against something of the same colour.
-// thin: without the extra weight, which would close the gap in an H.
-const HEAVY = "Impact, 'Arial Black', 'Roboto Condensed', sans-serif";
-export function labelTexture(words, outline = 0, thin = false) {
-  const weight = thin ? "normal" : "bold";
+// The letters come from a file of the game, because a headset does not have the fonts of a PC. Wait for headingFont() before drawing with them.
+export const HEAVY = "'Archivo Black', Impact, 'Arial Black', sans-serif";
+let font = null;
+export const headingFont = () => (font ??= retry(() => new FontFace("Archivo Black", `url("${assets["ArchivoBlack.ttf"]}")`).load()).then((face) => { document.fonts.add(face); }).catch((error) => console.warn("Font:", error))); // without it the game still works, in another font
+export function labelTexture(words, outline = 0) {
+  const weight = "normal"; // it is heavy enough by itself
   const ruler = document.createElement("canvas").getContext("2d");
   ruler.font = `${weight} 54px ${HEAVY}`;
   return pixels(Math.max(128, Math.ceil(ruler.measureText(words).width) + 8) + outline * 2, 56 + outline * 2, null, (ctx, text, w, h) => {

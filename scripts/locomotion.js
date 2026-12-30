@@ -45,7 +45,13 @@ function createPlayer(spawn) {
     sea: undefined // how high the water is where it is, see WATER
   };
 }
+// The spot of a drum nearest to a point: something round, turned any way (a barrel, objects.js). drum: { u: the direction it points in, r: radius, h: half its length }.
+function onDrum(p, { centre: c, drum: { u, r, h } }) {
+  const d = sub(p, c), along = dot(d, u), out = sub(d, scale(u, along)), far = len(out);
+  return add(c, add(scale(u, clamp(along, -h, h)), far > r ? scale(out, r / far) : out));
+}
 function closestOnBox(p, b) {
+  if (b.drum) return onDrum(p, b);
   const c = b.centre, h = b.half;
   const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z;
   if (b.turn) { // a level box turned around the Y axis (the platforms of DON'T SPLASH). turn: { c, s }, the cosine and sine of the angle
@@ -74,6 +80,20 @@ function depenetrate(p, r, boxes) {
   for (let iter = 0; iter < 4; iter++) {
     let moved = false;
     for (const b of boxes) {
+      if (b.drum) {
+        const away = sub(pos, onDrum(pos, b)), far = len(away);
+        if (far >= r) continue;
+        let n, push = r - far + 0.00001;
+        if (far > 0.001) n = scale(away, 1 / far);
+        else { // its middle is inside: out through the side or the lid, whichever is closer
+          const { u, r: wide, h: high } = b.drum, d = sub(pos, b.centre), along = dot(d, u), out = sub(d, scale(u, along)), gap = len(out);
+          if (gap > 0.001 && wide - gap < high - Math.abs(along)) { n = scale(out, 1 / gap); push += wide - gap; } else { n = scale(u, along < 0 ? -1 : 1); push += high - Math.abs(along); }
+        }
+        pos = add(pos, scale(n, push));
+        normals.push(n);
+        moved = true;
+        continue;
+      }
       const c = b.centre, h = b.half;
       let dx = pos.x - c.x, dy = pos.y - c.y, dz = pos.z - c.z;
       const turn = b.turn;

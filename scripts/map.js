@@ -96,6 +96,7 @@ room("bay", [-11.5, 10], [FLOOR, 5], [13, 23], cold, { ambient: [0.172, 0.18, 0.
 
 // Solid landing where the ramp meets the walkway.
 fill([8, 10], [FLOOR, 0], [21, 23], { floor: "concrete" });
+fill([-29, -26.75], [FLOOR, 0], [44.5, 46.75], { floor: "concrete" }); // the same in the pump room
 // Piers, the central pillar, beams, and the low wall beside the ramp.
 for (const x of [5, -7.5]) for (const z of [3.75, 8.75]) fill([x, x + 0.5], [0, LOFT], [z, z + 0.75]);
 fill([-1.75, -0.75], [0, 6.5], [5.75, 6.75]);
@@ -441,7 +442,7 @@ pipe([[-11.1, 3.4, 13], [-11.1, 3.4, 23]], 0.26, "rust", { wall: [-1, 0, 0], rea
 // Grating walkways: the catwalk in the lobby, one along the south wall, one across to the window. The ramp leads up to them.
 ramp([8, 10], 21, 0, 14.5, FLOOR);
 export const WALKWAYS = [{ x: [-7, 5], z: [10.3, 11.5], top: LOFT }, { x: [-9, 8], z: [21, 23], top: 0 }, { x: [1.75, 3.25], z: [13, 21], top: 0 },
-  { x: [-29, -26.75], z: [44.5, 54], top: 0 }, { x: [-26.75, -17], z: [51.75, 54], top: 0 }]; // the last two: pump room
+  { x: [-29, -26.75], z: [46.75, 54], top: 0 }, { x: [-26.75, -17], z: [51.75, 54], top: 0 }]; // the last two: pump room
 for (const { x, z, top } of WALKWAYS) {
   const xc = (x[0] + x[1]) / 2, zc = (z[0] + z[1]) / 2, w = x[1] - x[0], d = z[1] - z[0], wide = w > d;
   solid([xc, top - 0.06, zc], [w, 0.12, d], { kind: "metal", grating: true });
@@ -450,7 +451,7 @@ for (const { x, z, top } of WALKWAYS) {
   const n = Math.floor((wide ? w : d) / 1.5);
   for (let i = 1; i < n; i++) wide ? block([x[0] + (w * i) / n, top - 0.12, zc], [0.06, 0.1, d - 0.2], "black", false) : block([xc, top - 0.12, z[0] + (d * i) / n], [w - 0.2, 0.1, 0.06], "black", false);
 }
-for (const [x, z] of [[-8.9, 21.1], [-4.6, 21.1], [0, 21.1], [6.9, 21.1], [1.85, 17.2], [3.15, 17.2], [-26.85, 47], [-26.85, 51.85], [-22, 51.85], [-17.1, 51.85]]) {
+for (const [x, z] of [[-8.9, 21.1], [-4.6, 21.1], [0, 21.1], [6.9, 21.1], [1.85, 17.2], [3.15, 17.2], [-26.85, 49], [-26.85, 51.85], [-22, 51.85], [-17.1, 51.85]]) {
   block([x, (FLOOR - 0.2) / 2, z], [0.13, -0.2 - FLOOR, 0.13], "black");
   block([x, FLOOR + 0.015, z], [0.34, 0.03, 0.34], "black", false);
 }

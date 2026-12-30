@@ -23,7 +23,8 @@ export const VIGIL = {
   CATCH: 1.0,           // this close, it has you
   REACH_UP: 1.9,        // a gronk whose head is higher than this above its floor is out of reach
   ARMS_OUT: 3.2,        // from this distance on it stretches its arms out
-  WAKE: 6,              // it only starts to hunt somebody who looks at it from this close
+  ROOM: { x: [-29, -6], z: [36, 54] }, // it only starts to hunt somebody who looks at it from inside this room (map.js), so not somebody who peeks through the door
+  WAKE: 12,             // or from this close, while it is somewhere else
   SEEN: 45,             // but once it is awake it also freezes for eyes that are this far away
   GIVE_UP: 6,           // nobody it can get to for this long: it is back in its place
   FORGET: 3,            // nobody left to hunt at all: the same, sooner
@@ -169,6 +170,7 @@ export function createVigil(scene, { model, nav, gateOpen, onCatch = () => {}, o
   let catching = false;
   function home() { Object.assign(self, { x: HOME.x, y: HOME.y, z: HOME.z, yaw: HOME.yaw, cycle: 0, run: 0, reach: 0 }); marked.clear(); enter("still"); }
   const free = ([x, y, z]) => { const a = { x: self.x, y: self.y + 0.9, z: self.z }, b = { x, y: y + 0.9, z }; return nav.sees(a, b) && !nav.gated(a, b); }; // no wall and no shut gate in between
+  const inRoom = ({ x, z }) => x > VIGIL.ROOM.x[0] && x < VIGIL.ROOM.x[1] && z > VIGIL.ROOM.z[0] && z < VIGIL.ROOM.z[1];
   const flat = (p) => Math.hypot(p.x - self.x, p.z - self.z);
 
   // Where to go to get at somebody, and is that close enough?
@@ -242,6 +244,8 @@ export function createVigil(scene, { model, nav, gateOpen, onCatch = () => {}, o
         return picture.intersectsSphere(ball) && nav.sees(eye, ball.center);
       });
     },
+    // Is somebody close enough to be hunted when they look at it?
+    near: (p) => inRoom(p) || (!inRoom(self) && flat(p) < VIGIL.WAKE),
     // Somebody sees it, or no longer does. id "" is not needed: your own id works the same. where: how it looked to them at that moment (see pack().p), so it stops exactly where they saw it.
     // near: is this somebody it hunts from now on, because they are close enough?
     look(id, sees, where = null, near = false) {

@@ -2,6 +2,7 @@
 // All tiles are one material: one picture of tiles, and the colours and the light are in the corners of the walls.
 import * as THREE from "three";
 import { MIST } from "./world.js";
+import { HEAVY } from "./signs.js";
 import { DECK, DOOR, GOAL, HALL, LOBBY, MID, PILLAR, PILLARS, PLATFORM, TILE, WATER, toWorld, waterLevel } from "./splash_map.js";
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -422,7 +423,7 @@ export function createCountdown(camera) {
       if (key !== shown) {
         shown = key;
         pen.clearRect(0, 0, W, H);
-        pen.font = "bold 88px Impact, 'Arial Black', 'Roboto Condensed', sans-serif"; pen.textAlign = "center"; pen.textBaseline = "middle"; pen.lineJoin = "round";
+        pen.font = `76px ${HEAVY}`; pen.textAlign = "center"; pen.textBaseline = "middle"; pen.lineJoin = "round";
         pen.lineWidth = 14; pen.strokeStyle = "#071016"; pen.strokeText(left.words, W / 2, H / 2 + 4);
         pen.fillStyle = left.hurry ? "#ff5a48" : "#d9f7ff"; pen.fillText(left.words, W / 2, H / 2 + 4);
         map.needsUpdate = true;

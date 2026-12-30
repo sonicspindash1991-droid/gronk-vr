@@ -4,8 +4,8 @@
 // Messages, all named "obj": { k: "new", id, c: kind, p, q } | "take" { id, h: hand, g: how it is held } | "let" { id, p, q, v, a: armed } | "at" { id, p, q, v, s: lies still } | "boom" { id, p } | "gone" { id } | "all" { l: [[id, kind, p, q]] } (for newcomers).
 import * as THREE from "three";
 import { MAP_BOXES } from "./map.js";
-import { depenetrate } from "./locomotion.js";
-import { BODY, aimTurn, hangFrom, packGrip, palmOf, unpackGrip } from "./hold.js";
+import { closestOnBox, depenetrate } from "./locomotion.js";
+import { BODY, hangFrom, liftTurn, packGrip, palmOf, unpackGrip } from "./hold.js";
 
 export const OBJECTS = {
   MOST: 4,           // how many one player can have at a time; one more, and their oldest one disappears
@@ -17,18 +17,20 @@ export const OBJECTS = {
   FASTEST: 12,
   ARMED: 2.5,        // let go faster than this and a red barrel explodes when it hits something. Slower = just put down
   IMPACT: 1.2,       // how hard that hit must be, in metres per second
+  PUSH: 2,           // how fast you push one away by walking into it, in metres per second
+  NUDGE: [1.5, 0.45, 2.6], // one that flies into you faster than this gives you this share of its speed, but never more than that. It never knocks you over
   CHAIN: 2.4,        // red barrels this close to an explosion go off too...
   FUSE: 0.13         // ...this many seconds later
 };
 // Where a new one appears: beside its stand (map.js), a little above the floor.
-const SPOTS = { blue: [45.86, 0.5, 17.05], red: [50.36, 0.5, 17.05] };
-const RADIUS = 0.155, HALF = 0.225;   // the barrel, lying or standing: half as big as the ones on the map
-const STEP = 1 / 160, GRAVITY = 9.8, NEAR = 1.6;
+const SPOTS = { blue: [45.95, 0.5, 17.1], red: [50.45, 0.5, 17.1] };
+const RADIUS = 0.31, HALF = 0.45;     // as big as the ones on the map
+const STEP = 1 / 160, GRAVITY = 9.8, NEAR = 1.9;
 
 // It falls as two rings of small balls, plus two big ones in the middle that bump into other things.
 const RING = 8, POINTS = [];
-for (const y of [-1, 1]) for (let i = 0; i < RING; i++) { const a = (i / RING) * Math.PI * 2; POINTS.push([Math.cos(a) * (RADIUS - 0.03), y * (HALF - 0.035), Math.sin(a) * (RADIUS - 0.03), 0.035]); }
-for (const y of [-0.08, 0.08]) POINTS.push([0, y, 0, RADIUS - 0.012]);
+for (const y of [-1, 1]) for (let i = 0; i < RING; i++) { const a = (i / RING) * Math.PI * 2; POINTS.push([Math.cos(a) * (RADIUS - 0.045), y * (HALF - 0.05), Math.sin(a) * (RADIUS - 0.045), 0.05]); }
+for (const y of [-0.16, 0.16]) POINTS.push([0, y, 0, RADIUS - 0.015]);
 const PAIRS = [];
 POINTS.forEach((p, i) => POINTS.forEach((r, k) => { if (k > i) PAIRS.push([i, k, Math.hypot(p[0] - r[0], p[1] - r[1], p[2] - r[2])]); }));
 
@@ -39,7 +41,8 @@ const good = (l, count, most) => Array.isArray(l) && l.length === count && l.eve
 
 class Barrel {
   constructor(id, kind, mesh, pos, quat) {
-    Object.assign(this, { id, kind, mesh, owner: id.split("-")[0], driver: id.split("-")[0], hold: null, armed: false, fresh: 0, awake: true, still: 0, rest: 0, sent: 0, age: 0, fuse: null, boxes: null, boxesAt: null });
+    Object.assign(this, { id, kind, mesh, owner: id.split("-")[0], driver: id.split("-")[0], hold: null, armed: false, fresh: 0, awake: true, still: 0, rest: 0, sent: 0, age: 0, fuse: null, boxes: null, boxesAt: null, ghost: false, struck: 0 }); // ghost: I just let go of it, so it goes through me until it is clear of me. struck: seconds until it can hit me again
+    this.box = { kind: "metal", clear: false, centre: { x: 0, y: 0, z: 0 }, half: { x: 0, y: 0, z: 0 }, min: {}, max: {}, drum: { u: { x: 0, y: 1, z: 0 }, r: RADIUS, h: HALF } }; // what players bump into
     this.now = POINTS.map(() => V()); this.old = POINTS.map(() => V());
     this.pos = V(); this.quat = new THREE.Quaternion(); this.shown = V(); this.hit = 0;
     this.place(pos, quat);
@@ -93,10 +96,17 @@ class Barrel {
     });
     this.frame();
   }
+  // The same place as a box for walk.js and locomotion.js.
+  solid() {
+    const { x, y, z } = this.pos, u = a.set(0, 1, 0).applyQuaternion(this.quat), { box } = this;
+    Object.assign(box.centre, { x, y, z }); Object.assign(box.drum.u, { x: u.x, y: u.y, z: u.z });
+    for (const k of ["x", "y", "z"]) { box.half[k] = Math.abs(u[k]) * HALF + Math.sqrt(Math.max(0, 1 - u[k] * u[k])) * RADIUS; box.min[k] = box.centre[k] - box.half[k]; box.max[k] = box.centre[k] + box.half[k]; }
+    return box;
+  }
   balls() { return [this.now[RING * 2], this.now[RING * 2 + 1]]; }
 }
 
-// makeBarrel(kind): a new picture of one. me: { id, pose, able(): may I hold anything now?, busy(hand): is that hand full of gronk?, send(data), clear(a, b), here(), main(): the hand a PC player uses, -1 = none }.
+// makeBarrel(kind): a new picture of one. me: { id, pose, able(): may I hold anything now?, busy(hand): is that hand full of gronk?, send(data), clear(a, b), here(), main(): the hand a PC player uses, -1 = none, nudge(v): gives me a push }.
 // players(): [{ id, pose, size }] everybody else on this map. handsOf(id): the hands of a player. onBoom(p, by): it exploded, by = whose game said so. onGrab(hand).
 export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom, onGrab = () => {} }) {
   const all = new Map(), mine = [null, null], pulled = [false, false], trail = [[], []];
@@ -136,7 +146,7 @@ export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom,
     const eye = me.pose.headPos;
     for (const x of all.values()) {
       if (!free(x)) continue;
-      for (const y of [-0.12, 0, 0.12]) {
+      for (const y of [-0.26, 0, 0.26]) {
         b.set(0, y, 0).applyQuaternion(x.quat).add(x.pos).sub(eye);
         const along = b.dot(aim), beside = Math.sqrt(Math.max(0, b.lengthSq() - along * along)) - RADIUS;
         if (along < 0 || along > OBJECTS.REACH_PC || beside >= least || !me.clear(eye, x.pos)) continue;
@@ -146,8 +156,9 @@ export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom,
     return best;
   }
   function take(hand, { x, spot }, aim = null) {
-    const turn = aim ? aimTurn(aim) : me.pose.hands[hand].quat; // on a PC the hand is about to turn that way
-    const grip = { b: 1, u: 1, p: spot.toArray(), q: q.copy(turn).invert().multiply(x.quat).toArray(), z: null };
+    // On a PC it goes up above the head, lying on the palm: anywhere else you would see nothing but barrel.
+    const turn = aim ? liftTurn(aim, hand) : me.pose.hands[hand].quat, lies = aim ? new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), Math.atan2(-aim.x, -aim.z)).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), -Math.PI / 2)) : x.quat;
+    const grip = { b: 1, u: 1, p: aim ? [RADIUS, 0, 0] : spot.toArray(), q: q.copy(turn).invert().multiply(lies).toArray(), z: null };
     x.hold = { by: me.id, hand, grip, time: 0 }; x.driver = me.id; x.armed = false;
     mine[hand] = x;
     say("take", x, { h: hand, g: packGrip(grip) });
@@ -160,7 +171,7 @@ export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom,
     mine[hand] = null; x.hold = null;
     const speed = v.length();
     if (speed > OBJECTS.FASTEST) v.setLength(OBJECTS.FASTEST);
-    x.armed = x.kind === "red" && speed > OBJECTS.ARMED; x.fresh = 0;
+    x.armed = x.kind === "red" && speed > OBJECTS.ARMED; x.fresh = 0; x.ghost = true;
     x.place(x.pos.clone(), x.quat.clone(), v, speed > 1 ? V(v.z, 0, -v.x).multiplyScalar(0.9) : null);
     say("let", x, { ...where(x), v: round(v), a: x.armed ? 1 : 0 });
   }
@@ -187,7 +198,7 @@ export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom,
   function bumpAll(x) {
     for (const y of all.values()) {
       if (y === x || y.hold || (y.awake && y.id < x.id && !x.hold)) continue;
-      if (x.pos.distanceTo(y.pos) > 0.62) continue;
+      if (x.pos.distanceTo(y.pos) > 1.1) continue;
       for (const p of x.balls()) for (const r of y.balls()) {
         a.subVectors(r, p); const far = a.length(), deep = RADIUS * 2 - far;
         if (deep <= 0.002 || far < 0.001) continue;
@@ -212,24 +223,38 @@ export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom,
     }
     return false;
   }
-  // My own body shoves barrels out of the way.
-  function shove(x, dt) {
-    const { pose, size, vel } = me.body();
-    for (const [px, py, pz, r] of BODY) {
-      a.set(px, py, pz).multiplyScalar(size).applyQuaternion(pose.headQuat).add(pose.headPos);
-      for (const p of x.balls()) {
-        b.subVectors(p, a); b.y = 0; const far = p.distanceTo(a), deep = r * size + RADIUS - far;
-        if (deep <= 0 || b.lengthSq() < 1e-6) continue;
-        b.normalize();
-        const mineSpeed = Math.max(0, vel.x * b.x + vel.z * b.z), its = x.speed(c).dot(b), want = Math.min(4, mineSpeed * 1.05 + deep * 6);
-        if (want > its) { x.push(b.multiplyScalar(want - its)); x.driver = me.id; }
-        return;
-      }
+  // Me and a barrel: walking into one pushes it away, and one that flies into me gives me a nudge. Nobody falls over.
+  // It is as solid as a wall for me (see solids()), so touching is all it ever comes to.
+  function meet(x, dt) {
+    const { pose, size } = me.body(), box = x.solid(), parts = BODY.map(([px, py, pz, r]) => [a.set(px, py, pz).multiplyScalar(size).applyQuaternion(pose.headQuat).add(pose.headPos).clone(), r * size]);
+    for (const hand of pose.hands) if (hand) parts.push([hand.pos, 0.07]);
+    x.struck = Math.max(0, x.struck - dt);
+    let gap = Infinity, away = null;
+    for (const [spot, r] of parts) {
+      const p = closestOnBox(spot, box), dx = p.x - spot.x, dy = p.y - spot.y, dz = p.z - spot.z, far = Math.hypot(dx, dy, dz);
+      if (far - r >= gap) continue;
+      gap = far - r; away = far > 0.001 ? { x: dx / far, y: dy / far, z: dz / far } : { x: 0, y: -1, z: 0 }; // from me to it
     }
+    if (x.ghost) { if (gap > 0.06) x.ghost = false; return; }
+    if (gap > 0.07) return;
+    const its = x.speed(c), towards = -(its.x * away.x + its.y * away.y + its.z * away.z), [least, share, most] = OBJECTS.NUDGE;
+    if (towards > least && !x.struck && !x.armed) {
+      const v = Math.min(most, towards * share);
+      x.struck = 0.3; x.driver = me.id; x.sent = 1;
+      x.push(V(away.x, away.y, away.z).multiplyScalar(towards * 1.3)); // and it bounces off
+      me.nudge({ x: -away.x * v, y: 0, z: -away.z * v });
+      return;
+    }
+    const flat = Math.hypot(away.x, away.z);
+    if (Math.abs(away.y) > 0.6 || flat < 0.01) return; // on top of it, or under it
+    const want = Math.min(OBJECTS.PUSH, (0.07 - gap) * 30), now = (its.x * away.x + its.z * away.z) / flat;
+    if (want > now + 0.05) { x.push(V(away.x, 0, away.z).multiplyScalar((want - now) / flat)); x.driver = me.id; }
   }
 
   return {
     all,
+    // Every barrel near p that I can bump into.
+    solids(p) { const list = []; for (const x of all.values()) if (!x.hold && !x.ghost && Math.hypot(x.pos.x - p.x, x.pos.y - p.y, x.pos.z - p.z) < 3) list.push(x.solid()); return list; },
     holding: (hand) => mine[hand] !== null,
     get full() { return Boolean(mine[0] || mine[1]); },
     dropAll,
@@ -237,7 +262,7 @@ export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom,
       const own = [...all.values()].filter((x) => x.owner === me.id).sort((x, y) => y.age - x.age);
       while (own.length >= OBJECTS.MOST) { const old = own.find((x) => !x.hold) ?? own[0]; own.splice(own.indexOf(old), 1); say("gone", old); remove(old.id); }
       const pos = V(...SPOTS[kind]);
-      while ([...all.values()].some((x) => x.pos.distanceTo(pos) < 0.42) && pos.y < 3) pos.y += 0.3; // on top of the last one
+      while ([...all.values()].some((x) => Math.hypot(x.pos.x - pos.x, x.pos.z - pos.z) < 0.6 && Math.abs(x.pos.y - pos.y) < 0.88) && pos.y < 4.5) pos.y += 0.3; // on top of the last one
       const x = add(`${me.id}-${++count}`, kind, pos, new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), Math.random() * 6));
       say("new", x, { c: kind, ...where(x) });
       return x;
@@ -295,10 +320,10 @@ export function createObjects({ scene, makeBarrel, me, players, handsOf, onBoom,
         if (x.hold) {
           const hand = handsOf(x.hold.by)?.[x.hold.hand];
           x.hold.time += dt;
-          if (hand) { const { pos, quat } = hangFrom(x.hold.grip, hand), k = 1 - Math.exp(-dt * (x.hold.time < 0.25 ? 14 : 40)); x.place(pos.lerpVectors(x.pos, pos, k), quat.slerpQuaternions(x.quat, quat, k)); }
+          if (hand) { const { pos, quat } = hangFrom(x.hold.grip, hand), k = 1 - Math.exp(-dt * (x.hold.time < 0.25 ? 14 : 40)); x.place(pos.lerpVectors(x.pos, pos, k), x.quat.clone().slerp(quat, k)); }
           else if (x.hold.by !== me.id && x.hold.time > 2) { x.hold = null; x.wake(); }
         } else if (x.awake || me.here()) {
-          if (me.here() && x.pos.distanceTo(me.pose.headPos) < 1.2 && !(x.armed && x.fresh < 0.4)) shove(x, dt);
+          if (me.here() && x.pos.distanceTo(me.pose.headPos) < 2.2) meet(x, dt); else x.ghost = false;
           x.rest = Math.min(0.1, x.rest + dt);
           while (x.awake && x.rest > STEP) {
             x.rest -= STEP; x.fresh += STEP;

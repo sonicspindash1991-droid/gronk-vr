@@ -22,6 +22,7 @@ export default {
   "rusty_steel.jpg": "./textures/rusty_steel.jpg",
   "crate_wood.jpg": "./textures/crate_wood.jpg",
   "gronklogo.png": "./gronklogo.png",
+  "ArchivoBlack.ttf": "./ArchivoBlack.ttf",
   "bootup.wav": "./bootup.wav",
   "concretestep1.wav": "./concretestep1.wav",
   "concretestep2.wav": "./concretestep2.wav",

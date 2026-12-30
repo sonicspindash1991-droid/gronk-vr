@@ -7,7 +7,7 @@ import { mergeGeometries } from "../vendor/buffer-geometry-utils.js";
 import { BLOCKS, GATES, LEVEL, LIGHTS, MIRRORS, PIPES, PODIUMS, PROPS, RAMPS, ROOMS, SHADERS, SHADOWS, SHAFTS, SIGNS, STATUES, VIEWS, WALKWAYS, placeOf } from "./map.js";
 import { LightBaker, tone } from "./level.js";
 import { LOBBY } from "./splash_map.js";
-import { dotTexture, labelTexture, picture } from "./signs.js";
+import { dotTexture, headingFont, labelTexture, picture } from "./signs.js";
 import { buildKeys, screenTexture } from "./computer.js";
 import { buildGlass } from "./glass.js";
 import { buildStatue } from "./statue.js";
@@ -434,7 +434,7 @@ function buildPodiums(scene, materials, monkey, undertow, lit) {
     const cone = new THREE.CylinderGeometry(0.71, 0.79, 0.44, 32, 1, true);
     cone.translate(0, 0.28, 0);
     const hologram = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({ map: dots, color: tint, alphaTest: 0.5, side: THREE.DoubleSide, fog: false }));
-    const words = labelTexture(text, mode ? 4 : 0, text.includes("H")), wide = words.image.width / words.image.height, high = Math.min((0.37 * words.image.height) / 56, (1.7 * 0.83) / wide), arc = wide * high / 0.83, // long words get smaller, so they do not run around the corner
+    const words = labelTexture(text, mode ? 4 : 0), wide = words.image.width / words.image.height, high = Math.min((0.37 * words.image.height) / 56, (1.7 * 0.83) / wide), arc = wide * high / 0.83, // long words get smaller, so they do not run around the corner
        band = new THREE.CylinderGeometry(0.83, 0.83, high, 16, 1, true, -arc / 2, arc);
     band.translate(0, 0.62, 0);
     const label = new THREE.Mesh(band, new THREE.MeshBasicMaterial({ map: words, color: tint, alphaTest: 0.5, fog: false }));
@@ -453,7 +453,7 @@ function buildPodiums(scene, materials, monkey, undertow, lit) {
 export async function buildWorld(scene, monkey, rictus) {
   applyAtmosphere(scene);
   const { materials, ready } = makeMaterials();
-  const [models, gronk, monster, undertow] = await Promise.all([loadModels(), monkey, rictus, loadUndertow(), ready]);
+  const [models, gronk, monster, undertow] = await Promise.all([loadModels(), monkey, rictus, loadUndertow(), ready, headingFont()]);
 
   const baker = new LightBaker(ROOMS, LIGHTS);
   baker.rooms.push({ box: [LOBBY.x, [0, LOBBY.top], LOBBY.z], ambient: [0.36, 0.42, 0.46] }); // for the desk and the podium in there; its tiles have their own light
@@ -498,8 +498,8 @@ export async function buildWorld(scene, monkey, rictus) {
   buildSigns(scene);
   const keys = buildKeys(scene, (g) => batches.lit(g), materials.get("keycap"));
 
-  // A barrel that can be picked up (objects.js): half as big as the ones on the map, its middle at 0, lit live like the players.
-  const barrelParts = models.get("barrel").map(({ geometry, material }) => ({ geometry: geometry.clone().scale(0.5, 0.5, 0.5).translate(0, -0.225, 0), material }));
+  // A barrel that can be picked up (objects.js): as big as the ones on the map, its middle at 0, lit live like the players.
+  const barrelParts = models.get("barrel").map(({ geometry, material }) => ({ geometry: geometry.clone().translate(0, -0.45, 0), material }));
   const barrelShape = mergeGeometries(barrelParts.map((p) => p.geometry), true), live = new Map();
   const liveMaterial = (name) => { if (!live.has(name)) { const { map, color } = materials.get(name); live.set(name, new THREE.MeshLambertMaterial({ map: map ?? null, color })); } return live.get(name); };
   const makeBarrel = (kind) => { const mesh = new THREE.Mesh(barrelShape, barrelParts.map(({ material }) => liveMaterial(material === "paint" ? `${kind}paint` : material))); mesh.name = `barrel-${kind}`; return mesh; };

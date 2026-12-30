@@ -34,6 +34,8 @@ export function aimTurn(aim) {
   const y = clamp(aim.y, -0.48, 0.64), flat = Math.hypot(aim.x, aim.z) || 1, k = Math.sqrt(1 - y * y) / flat;
   return pointing(V(aim.x * k, y, aim.z * k));
 }
+// How the hand of a PC player holds something big above their head: palm up. i: 0 = left, 1 = right.
+export const liftTurn = (aim, i) => Q().setFromAxisAngle(UP, Math.atan2(-aim.x, -aim.z)).multiply(Q().setFromAxisAngle(V(0, 0, 1), i ? -1.6 : 1.6));
 // ---- Where to take hold ----
 // The part of a gronk nearest to a palm: { b: part, p: spot on the skin (body axes), u: how far along the arm, far }, or null.
 export function spotNear(other, palm) {

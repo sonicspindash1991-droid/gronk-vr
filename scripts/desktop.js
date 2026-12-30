@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { TUNING, depenetrate } from "./locomotion.js";
 import { settings } from "./settings.js";
+import { liftTurn } from "./hold.js";
 import { createGamepad } from "./gamepad.js";
 import { WALK, createWalk, stepWalk } from "./walk.js";
 
@@ -80,7 +81,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
   const walk = createWalk();
   // Looks: how far each kind of hand movement is blended in, 0 to 1.
   let run = 0, air = 0, phase = 0, bounce = 0, wall = null, bob = 0, dip = 0, dipSpeed = 0, near = 0;
-  let carry = 0;                 // how far the right hand is up, holding somebody
+  let carry = 0, big = false;    // how far the right hand is up, holding somebody. big: it is a barrel, which goes above the head
   let push = null;               // { spot, time, done }: reaching for a door button
   let strike = null;             // { hand, id, time }: typing on the computer
   const show = (element, on) => { if (element.hidden === on) element.hidden = !on; };
@@ -333,10 +334,11 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
       position.set(state.pos.x, state.pos.y + WALK.EYES * state.size + clamp(dip, -0.26, 0.26) + bob, state.pos.z);
       quaternion.setFromEuler(euler.set(pitch * NOD, yaw, 0));
     },
-    // Puts both hands where they belong. holding: the right hand holds somebody up. poses: [{ pos, quat, curls }], also written to state.hands, which makes the step sounds.
+    // Puts both hands where they belong. holding: the right hand holds somebody up, "barrel" = a barrel. poses: [{ pos, quat, curls }], also written to state.hands, which makes the step sounds.
     hands(state, yaw, dt, headPos, boxes, poses, holding = false) {
       const Z = state.size; // a bigger body reaches further
       carry += ((holding ? 1 : 0) - carry) * (1 - Math.exp(-dt * 14));
+      if (holding) big = holding === "barrel";
       facing.setFromAxisAngle(UP, yaw);
       wave = Math.max(0, wave - dt); bounce = Math.max(0, bounce - dt);
       if (strike && (strike.time += dt) > 0.6) strike = null;
@@ -367,7 +369,11 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
           spot.lerp(tmp, smooth(clamp(bounce / 0.12, 0, 1)));
           touching = bounce > 0.08;
         }
-        if ((holding || carry > 0.01) && i === main) { // held out in front, a little higher or lower with the eyes
+        if ((holding || carry > 0.01) && i === main && big) {
+          tmp.set(s * 0.1, 0.27, -0.24).multiplyScalar(Z).applyQuaternion(facing).add(headPos);
+          spot.lerp(tmp, carry); hand.quat.slerp(liftTurn(tmp.set(0, 0, -1).applyQuaternion(facing), i), holding ? 1 : carry);
+          touching = false;
+        } else if ((holding || carry > 0.01) && i === main) { // held out in front, a little higher or lower with the eyes
           tmp.set(s * 0.16, -0.12, -0.68).multiplyScalar(Z).applyEuler(euler.set(clamp(pitch, -0.5, 0.7), yaw, 0)).add(headPos);
           spot.lerp(tmp, carry); hand.quat.slerp(turn.setFromEuler(euler.set(clamp(pitch, -0.5, 0.7), yaw, 0)), holding ? 1 : carry); // turned at once, so whoever is held does not swing round
           touching = false; curl += (0.55 - curl) * carry;

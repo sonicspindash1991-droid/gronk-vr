@@ -324,7 +324,7 @@ async function createGame(container, options) {
     if (!vigil) return;
     const now = playing && seeVigil(inVR);
     lookClock += dt;
-    const near = now && Math.hypot(vigil.self.x - pose.headPos.x, vigil.self.z - pose.headPos.z) < VIGIL.WAKE, came = near && !close;
+    const near = now && vigil.near(pose.headPos), came = near && !close;
     if (now && !looking) close = false;
     close ||= near;
     vigil.look(net.id, now, null, near);
@@ -477,7 +477,8 @@ async function createGame(container, options) {
     me: {
       id: net.id, get pose() { return pose; }, clear, here: () => place === "sandbox",
       able: () => place === "sandbox" && !dying && !introActive && !trip && !pvp.held && !pvp.tip && !pvp.flying,
-      busy: (hand) => Boolean(pvp.holding?.grips[hand]) || corpseHands.holding(hand), body: () => ({ pose, size: state.size, vel: state.vel }), main: () => desktop.main, send: (data) => net.sendEvent("obj", data)
+      busy: (hand) => Boolean(pvp.holding?.grips[hand]) || corpseHands.holding(hand), body: () => ({ pose, size: state.size, vel: state.vel }), main: () => desktop.main, send: (data) => net.sendEvent("obj", data),
+      nudge(v) { state.vel = { x: state.vel.x + v.x, y: state.vel.y + v.y, z: state.vel.z + v.z }; for (const hand of [0, 1]) buzz(hand, 0.6, 70); }
     },
     players: () => (function* () { for (const r of remotes.values()) if (r.seen() && placeOf(r.pose.headPos.x) === "sandbox") yield { pose: r.pose, size: r.form === "rictus" ? BIG : 1 }; })(),
     onGrab(hand) { buzz(hand, 0.5, 50); },
@@ -695,7 +696,7 @@ async function createGame(container, options) {
   const stepSounds = Object.fromEntries(["concrete", "metal", "wood"].map((kind) => [kind, [1, 2].map((n) => `${kind}step${n}.wav`)]));
   const steps = createSteps(); // what counts as a new step: see STEP in rules.js
   // How far a hand is from the nearest thing it could touch.
-  const clearance = (pos) => nearBoxes.reduce((least, box) => { const p = closestOnBox(pos, box); return Math.min(least, Math.hypot(p.x - pos.x, p.y - pos.y, p.z - pos.z)); }, Infinity) - TUNING.HAND_RADIUS;
+  const clearance = (pos) => touchable.reduce((least, box) => { const p = closestOnBox(pos, box); return Math.min(least, Math.hypot(p.x - pos.x, p.y - pos.y, p.z - pos.z)); }, Infinity) - TUNING.HAND_RADIUS;
   function playStep(names) {
     playSound(names[Math.floor(Math.random() * names.length)], { volume: volume("steps") });
   }
@@ -767,7 +768,7 @@ async function createGame(container, options) {
   };
   // Only the boxes near the player matter each frame; the list is refreshed as the player moves.
   const NEAR = 4;
-  let nearBoxes = MAP_BOXES;
+  let nearBoxes = MAP_BOXES, touchable = MAP_BOXES; // touchable: the same, with the barrels that lie around
   let nearAt = null;
   function boxesNear(p) {
     if (nearAt && Math.hypot(p.x - nearAt.x, p.y - nearAt.y, p.z - nearAt.z) < 1) return nearBoxes;
@@ -883,7 +884,7 @@ async function createGame(container, options) {
       if (introActive) return;
       if (free) yaw = desktop.move(state, boxes, dt, yaw, home());
       desktop.head(state, yaw, dt, pose.headPos, pose.headQuat);
-      desktop.hands(state, yaw, dt, pose.headPos, boxes, handPoses, pvp.full || objects.full || corpseHands.full);
+      desktop.hands(state, yaw, dt, pose.headPos, boxes, handPoses, objects.full ? "barrel" : pvp.full || corpseHands.full);
       state.hands.forEach((hand, i) => { if (pvp.tip || pvp.hang || lost[i]) hand.touching = false; });
     });
     // A click takes hold of the gronk you look at, the next one throws it.
@@ -965,12 +966,12 @@ async function createGame(container, options) {
       state.pos = { x: at.x - input.head.x, y: at.y - input.head.y, z: at.z - input.head.z };
       state.vel = { x: 0, y: 0, z: 0 };
       carryHands(input);
-    } else { const near = boxesNear(headAt); move(near, introActive || !(splash.float(dt, state, input.head) || pvp.moveMe(dt, input.head, near))); }
+    } else { const walls = boxesNear(headAt), drums = place === "sandbox" ? objects.solids(headAt) : [], near = touchable = drums.length ? [...walls, ...drums] : walls; move(near, introActive || !(splash.float(dt, state, input.head) || pvp.moveMe(dt, input.head, near))); }
     // Every surface vibrates and plays its own step sound, except glass, which only vibrates.
     for (let i = 0; i < 2; i++) {
       const hand = state.hands[i];
       const landing = steps.step(i, hand.touching, hand.pos, dt, () => (hand.init ? clearance(hand.pos) : 0), state.size);
-      const feedback = contactFeedback(introActive, landing, landing ? surfaceAt(hand.pos, nearBoxes) : undefined);
+      const feedback = contactFeedback(introActive, landing, landing ? surfaceAt(hand.pos, touchable) : undefined);
       if (feedback.sound && form === "rictus") void rictus.sounds.play("rictus_step.wav", hand.pos, { loud: 0.3, pitch: i ? 0.9 : 1.07 });
       else if (feedback.sound) playStep(stepSounds[feedback.sound]);
       if (feedback.pulse) buzz(i, 0.5, 25);

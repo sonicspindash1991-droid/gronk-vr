@@ -1,4 +1,5 @@
 // Pure game rules: shared by the game and its tests. No rendering or browser imports.
+import { closestOnBox } from "./locomotion.js";
 export function bootProgress(elapsed, duration = 3.2) {
   const fade = Math.min(1, Math.max(0, (elapsed - duration) / 1.2));
   return { fade, active: fade < 1 };
@@ -51,7 +52,7 @@ export function surfaceAt(pos, boxes) {
     let dx = pos.x - c.x, dz = pos.z - c.z;
     if (turn) [dx, dz] = [dx * turn.c - dz * turn.s, dx * turn.s + dz * turn.c];
     const ly = b.cos === undefined ? dy : dy * b.cos + dz * b.sin, lz = b.cos === undefined ? dz : -dy * b.sin + dz * b.cos;
-    const away = Math.hypot(Math.max(0, Math.abs(dx) - h.x), Math.max(0, Math.abs(ly) - h.y), Math.max(0, Math.abs(lz) - h.z));
+    const spot = b.drum && closestOnBox(pos, b), away = spot ? Math.hypot(pos.x - spot.x, pos.y - spot.y, pos.z - spot.z) : Math.hypot(Math.max(0, Math.abs(dx) - h.x), Math.max(0, Math.abs(ly) - h.y), Math.max(0, Math.abs(lz) - h.z));
     if (away < nearest) { nearest = away; kind = b.kind; }
   }
   return kind ?? "concrete";
