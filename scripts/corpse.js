@@ -59,7 +59,7 @@ function boneMesh(kind) {
 class Piece {
   // lost: which arms are gone, [left, right].
   constructor(kind, monkey, scene, lost = [false, false]) {
-    Object.assign(this, { kind, monkey, scene, shape: SHAPES[kind], hold: null, awake: true, still: 0, rest: 0, boxes: null, boxesAt: null, limb: ARMS.indexOf(kind), twist: 0, pin: null, thrown: false, knock: null, lost: [Boolean(lost[0]), Boolean(lost[1])] });
+    Object.assign(this, { kind, monkey, scene, shape: SHAPES[kind], hold: null, awake: true, still: 0, rest: 0, boxes: null, boxesAt: null, limb: ARMS.indexOf(kind), twist: 0, pin: null, spiked: false, thrown: false, knock: null, lost: [Boolean(lost[0]), Boolean(lost[1])] });
     this.points = this.shape.map(() => ({ now: V(), old: V() }));
     this.arms = [0, 1].map((i) => (kind === "head" || this.limb >= 0 || lost[i] || (kind === "left" && i === 1) || (kind === "right" && i === 0) ? null : { now: V(), old: V() }));
     this.pairs = [];

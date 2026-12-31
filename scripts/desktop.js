@@ -185,7 +185,7 @@ export function createDesktop({ canvas, computer, gates, buttons, offer, canStri
     const far = tmp.length();
     if (tmp.dot(outward(other)) < -0.3 && far < AT_COMPUTER.NEAR && aim.dot(tmp) / far > 0.6) return "computer";
     let best = null, most = 0.6;
-    for (const g of gates.gates) for (const b of g.gate.buttons) {
+    for (const g of gates.gates) if (!g.broken) for (const b of g.gate.buttons) {
       tmp.set(b.x, b.y, b.z).sub(head);
       const away = tmp.length(), out = b.face === "+x" ? -tmp.x : b.face === "-x" ? tmp.x : b.face === "+z" ? -tmp.z : tmp.z;
       if (away > REACH || out < 0.05 || aim.dot(tmp) / away < most) continue; // out: in front of the button, not behind its wall

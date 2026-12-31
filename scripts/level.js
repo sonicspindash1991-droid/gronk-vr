@@ -64,7 +64,10 @@ export function carve(ops, pad = 1) {
     while (k1 < n[2] && clear(i, i1, j, j1, k1, k1 + 1)) k1++;
     while (j1 < n[1] && clear(i, i1, j1, j1 + 1, k, k1)) j1++;
     for (let c = k; c < k1; c++) for (let b = j; b < j1; b++) for (let a = i; a < i1; a++) open[at(a, b, c)] = 0;
-    const lo = [cuts[0][i], cuts[1][j], cuts[2][k]], hi = [cuts[0][i1], cuts[1][j1], cuts[2][k1]];
+    let low = j; // floors go down as deep as there is rock: something heavy that lands on you must not push you out through the bottom of a thin one
+    const rock = (b) => { for (let c = k; c < k1; c++) for (let a = i; a < i1; a++) if (air(cell(a, b, c))) return false; return true; };
+    while (low > 0 && rock(low - 1)) low--;
+    const lo = [cuts[0][i], cuts[1][low], cuts[2][k]], hi = [cuts[0][i1], cuts[1][j1], cuts[2][k1]];
     boxes.push({ centre: lo.map((v, a) => (v + hi[a]) / 2), size: lo.map((v, a) => hi[a] - v) });
   }
   return { faces, edges: joinEdges(edges), boxes };

@@ -75,7 +75,7 @@ function overlaps(p, r, boxes) {
   return false;
 }
 function depenetrate(p, r, boxes) {
-  let pos = p;
+  let pos = p, drummed = false; // drummed: a barrel pushed it
   const normals = [];
   for (let iter = 0; iter < 4; iter++) {
     let moved = false;
@@ -91,7 +91,7 @@ function depenetrate(p, r, boxes) {
         }
         pos = add(pos, scale(n, push));
         normals.push(n);
-        moved = true;
+        moved = drummed = true;
         continue;
       }
       const c = b.centre, h = b.half;
@@ -135,6 +135,10 @@ function depenetrate(p, r, boxes) {
     }
     if (!moved)
       break;
+  }
+  if (drummed) { // squeezed between a barrel and the map: the map wins, so a barrel can never press anybody into the floor
+    const out = depenetrate(pos, r, boxes.filter((b) => !b.drum));
+    return { pos: out.pos, normals: [...normals, ...out.normals] };
   }
   return { pos, normals };
 }

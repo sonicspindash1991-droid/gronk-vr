@@ -31,6 +31,8 @@ import { createSplash } from "./splash.js";
 import { createCountdown } from "./splash_view.js";
 import { BITE, heldAt } from "./undertow.js";
 import { NECK, VIGIL, createVigil, loadVigil, twistAt } from "./vigil.js";
+import { IMPALE, createSplinter, loadSplinter } from "./splinter.js";
+import { GONE, createDoorBreaker } from "./door_break.js";
 var SMOOTH_TURN = Math.PI / 6; // radians per second for each step of TURN SPEED
 var CURL_SPEED = 18;
 const RICTUS_FAST = 1.18;                              // how much faster than a gronk Rictus runs on a PC
@@ -57,9 +59,9 @@ async function createGame(container, options) {
   container.appendChild(renderer.domElement);
   const scene = new THREE3.Scene;
   const gates = createGates();
-  let rictusNews = false;
+  let rictusNews = false, splinterNews = false;
   const sounds = loadSounds(); // the Play button waits for them
-  const monster = loadRictus(), angel = loadVigil();
+  const monster = loadRictus(), angel = loadVigil(), spiked = loadSplinter();
   const [{ undertow, mirror, gateMeshes, buttonMeshes, glass, keys, sees, makeBarrel, update: updateWorld }, rictus, rictusModel] = await Promise.all([buildWorld(scene, template, monster), createRictus(scene, {
     model: monster,
     gateOpen: (i) => gates.gates[i].open > 0.85,
@@ -69,6 +71,14 @@ async function createGame(container, options) {
     model: await angel, nav: rictus.nav, gateOpen: (i) => gates.gates[i].open > 0.85,
     onCatch(id) { if (id === net.id) neckGrabbed(); }, onSnap: neckSnapped, onDrop: neckDropped, onChange() { vigilNews = true; }
   });
+  const doors = createDoorBreaker(scene, gates, () => place === "main");
+  const splinter = createSplinter(scene, {
+    model: await spiked, nav: rictus.nav, blood: rictus.blood, gateOpen: (i) => gates.gates[i].open > 0.85,
+    onCatch(id) { if (id === net.id) speared(); }, onStab: impaled, onRip: beheaded, onFlick: flicked, onState() { splinterNews = true; },
+    onHit: doors.hit, onBreak(i, dir) { if (doors.smash(i, dir)) net.sendEvent("broke", { n: i, d: [dir.x, dir.z].map((v) => Math.round(v * 1000) / 1000) }); }
+  });
+  const foes = [rictus, vigil, splinter].filter(Boolean);
+  const inHands = (id, but = null) => foes.some((m) => m !== but && m.victim?.id === id); // does a monster have this player already?
   if (vigil) MAP_BOXES.push(vigil.box); // after the monsters have learned the map: they do not walk around it
   const playGateSounds = createGateSounds();
   const playGlassSound = createGlassSounds();
@@ -179,6 +189,8 @@ async function createGame(container, options) {
       if (name === "vigil") { if (from === leader()) vigil?.copy(data); return; }
       if (name === "look") { if (remotes.has(from)) { vigil?.look(from, data?.v === 1, data?.p, data?.c === 1); } return; } // c: they were close
       if (name === "rictus") { if (from === leader()) rictus.brain.copy(data); return; }
+      if (name === "splinter") { if (from === leader()) splinter?.brain.copy(data); return; }
+      if (name === "broke") { if (from === leader() && gates.gates[data?.n] && Array.isArray(data.d) && data.d.length === 2 && data.d.every((v) => Number.isFinite(v) && Math.abs(v) < 1.1)) doors.smash(data.n, new THREE3.Vector3(data.d[0], 0, data.d[1])); return; }
       if (name === "gate" && gates.gates[data?.n]) setGate(gates.gates[data.n], data.t ? 1 : 0);
       else if (name === "glass" && glass.windows[data?.n] && Array.isArray(data.p) && Array.isArray(data.v) && [...data.p, ...data.v].every(Number.isFinite)) {
         const g = glass.windows[data.n];
@@ -188,7 +200,7 @@ async function createGame(container, options) {
         playGlassSound({ strong: data.s === true });
       } else if (name === "world" && Array.isArray(data?.g) && Array.isArray(data?.w)) {
         // What a newcomer is told: which gates are open and which windows are already broken.
-        gates.gates.forEach((g, i) => setGate(g, data.g[i] ? 1 : 0));
+        gates.gates.forEach((g, i) => { const left = data.b?.[i]; if (Number.isFinite(left) && left > 0) doors.smash(i, null, Math.min(left, GONE), true); else setGate(g, data.g[i] ? 1 : 0); });
         glass.windows.forEach((g, i) => {
           if (!data.w[i] || g.broken) return;
           glass.smash(g, { x: (g.x[0] + g.x[1]) / 2, y: (g.y[0] + g.y[1]) / 2, z: g.z }, { x: 0, y: 0, z: 0 });
@@ -196,13 +208,13 @@ async function createGame(container, options) {
         });
       }
     },
-    onNewcomer() { net.sendEvent("world", { g: gates.gates.map((g) => g.target), w: glass.windows.map((g) => (g.broken ? 1 : 0)) }); }
+    onNewcomer() { net.sendEvent("world", { g: gates.gates.map((g) => g.target), b: gates.gates.map((g) => Math.ceil(g.broken)), w: glass.windows.map((g) => (g.broken ? 1 : 0)) }); }
   });
   net.setColor(options.color);
   const voice = createVoice({ id: net.id, send(message) { net.sendEvent("voice", message); }, onStatus() { if (computer.page === "VOICE") computer.refresh(); } });
   // A gate somebody else opened or closed.
   function setGate(g, target) {
-    if (g.target === target) return;
+    if (g.target === target || g.broken) return;
     g.target = target;
     playGateSounds({ pressed: false, moving: 1 - Math.abs(g.target - g.open) });
   }
@@ -230,7 +242,7 @@ async function createGame(container, options) {
     });
   }
   function updateRemotes(dt) {
-    const victims = [rictus, vigil].filter((m) => m?.victim).map((m) => ({ m, victim: m.victim }));
+    const victims = foes.filter((m) => m.victim).map((m) => ({ m, victim: m.victim }));
     for (const [id, remote] of remotes) {
       const { monkey, smoother, pose: target } = remote, now = smoother.step(dt), { m: foe = null, victim = null } = victims.find((v) => v.victim.id === id) ?? {}, caught = Boolean(foe);
       remote.gone = caught && victim.eaten ? 0.8 : Math.max(0, (remote.gone ?? 0) - dt); // eaten: out of sight until they are back at the start
@@ -239,7 +251,7 @@ async function createGame(container, options) {
       if (!monkey.group.visible) continue;
       if (caught) foe.held(victim.time, target.headPos); else target.headPos.fromArray(now.head);
       target.headQuat.fromArray(now.headQ);
-      if (caught && foe === vigil) target.headQuat.slerp(vigil.facing(), Math.min(1, victim.time / 0.3));
+      if (caught && foe !== rictus) target.headQuat.slerp(foe.facing(), Math.min(1, victim.time / 0.3));
       now.hands.forEach((hand, i) => {
         if (!hand || remote.lost?.[i]) { target.hands[i] = null; return; }
         const spare = target.spare[i];
@@ -301,7 +313,7 @@ async function createGame(container, options) {
   function updateRictus(dt, playing) {
     prey.length = 0;
     if (playing && place === "main" && !dying?.splat && !dying?.keep) prey.push({ id: net.id, x: pose.headPos.x, y: pose.headPos.y, z: pose.headPos.z });
-    for (const [id, remote] of remotes) if (remote.monkey.group.visible && placeOf(remote.pose.headPos.x) === "main" && vigil?.victim?.id !== id) prey.push({ id, x: remote.pose.headPos.x, y: remote.pose.headPos.y, z: remote.pose.headPos.z });
+    for (const [id, remote] of remotes) if (remote.monkey.group.visible && placeOf(remote.pose.headPos.x) === "main" && !inHands(id, rictus)) prey.push({ id, x: remote.pose.headPos.x, y: remote.pose.headPos.y, z: remote.pose.headPos.z });
     const lead = leader() === net.id;
     rictus.update(dt, prey, lead, sees(pose.headPos, rictus.self), place === "main");
     rictusClock += dt;
@@ -330,9 +342,8 @@ async function createGame(container, options) {
     vigil.look(net.id, now, null, near);
     if (now !== looking || came || (now && lookClock > 1.5)) { looking = now; lookClock = 0; if (net.others.length) net.sendEvent("look", { v: now ? 1 : 0, c: close ? 1 : 0, ...(now && { p: vigil.where() }) }); }
     crowd.length = 0;
-    const taken = rictus.victim?.id;
-    if (playing && place === "main" && !dying?.splat && taken !== net.id) crowd.push({ id: net.id, x: pose.headPos.x, y: pose.headPos.y, z: pose.headPos.z });
-    for (const [id, remote] of remotes) if ((remote.monkey.group.visible || vigil.victim?.id === id) && placeOf(remote.pose.headPos.x) === "main" && taken !== id) crowd.push({ id, x: remote.pose.headPos.x, y: remote.pose.headPos.y, z: remote.pose.headPos.z });
+    if (playing && place === "main" && !dying?.splat && !inHands(net.id, vigil)) crowd.push({ id: net.id, x: pose.headPos.x, y: pose.headPos.y, z: pose.headPos.z });
+    for (const [id, remote] of remotes) if ((remote.monkey.group.visible || vigil.victim?.id === id) && placeOf(remote.pose.headPos.x) === "main" && !inHands(id, vigil)) crowd.push({ id, x: remote.pose.headPos.x, y: remote.pose.headPos.y, z: remote.pose.headPos.z });
     const lead = leader() === net.id;
     vigil.update(dt, crowd, lead, place === "main" && sees(pose.headPos, vigil.self), place === "main");
     const c = vigil.victim && corpses.all.get(vigil.victim.id)?.pieces[0]; // still in its hands
@@ -340,6 +351,58 @@ async function createGame(container, options) {
     vigilClock += dt;
     if (lead && net.others.length && (vigilNews || vigilClock > (vigil.self.moving ? 0.08 : 1))) { vigilClock = 0; net.sendEvent("vigil", vigil.pack()); }
     vigilNews = false;
+  }
+  // ---- Splinter (splinter.js). The same player's game moves him too. ----
+  let splinterClock = 0;
+  const meat = [];
+  function updateSplinter(dt, playing) {
+    if (!splinter) return;
+    const { self } = splinter;
+    meat.length = 0;
+    if (playing && place === "main" && (!dying || dying.held === spitted) && !inHands(net.id, splinter)) meat.push({ id: net.id, x: pose.headPos.x, y: pose.headPos.y, z: pose.headPos.z });
+    for (const [id, remote] of remotes) if (remote.monkey.group.visible && placeOf(remote.pose.headPos.x) === "main" && !inHands(id, splinter)) meat.push({ id, x: remote.pose.headPos.x, y: remote.pose.headPos.y, z: remote.pose.headPos.z });
+    const lead = leader() === net.id;
+    splinter.update(dt, meat, lead, place === "main" && sees(pose.headPos, self), place === "main");
+    const stuck = corpses.all.get(self.target)?.pieces.find((p) => p.spiked); // on his spike
+    if (stuck) if (self.state === "kill") splinter.stuck(stuck.pin.pos, stuck.pin.quat); else flicked(self.target);
+    splinterClock += dt;
+    if (lead && net.others.length && (splinterNews || splinterClock > (self.state === "idle" ? 0.9 : 0.15))) { splinterClock = 0; net.sendEvent("splinter", splinter.brain.pack()); }
+    splinterNews = false;
+  }
+  // He has me by the throat: I see the spike come up, and then nothing any more.
+  const spitted = (t) => splinter.held(Math.min(t, IMPALE.STAB));
+  function speared() {
+    if (dying || introActive) return;
+    const look = tmp.set(0, 0, -1).applyQuaternion(pose.headQuat), turn = Math.atan2(pose.headPos.x - splinter.self.x, pose.headPos.z - splinter.self.z) - Math.atan2(-look.x, -look.z);
+    dying = { time: 0, turn: Math.atan2(Math.sin(turn), Math.cos(turn)), turned: 0, bitten: false, script: { BITE: IMPALE.STAB + 0.04, END: IMPALE.BACK }, held: spitted, keep: true };
+    for (const hand of [0, 1]) buzz(hand, 0.9, 260);
+  }
+  const FACE = { part: 0, p: [0, 0.684, 0.142], n: [0, 0.05, -0.999], level: 2.3 }; // the hole he leaves
+  function impaled(id) {
+    const mine = id === net.id, who = mine ? { monkey: bodies.gronk, color: colorNow, pose, lost: pvp.lost.slice() } : remotes.get(id);
+    if (!who || (mine && dying?.held !== spitted)) return;
+    if (!mine) who.gone = IMPALE.BACK - IMPALE.STAB + 0.7;
+    const pin = { pos: new THREE3.Vector3, quat: new THREE3.Quaternion };
+    splinter.stuck(pin.pos, pin.quat);
+    corpses.add(id, { color: who.color, wounds: [...(who.monkey.damage?.list ?? []).slice(0, 3), FACE], lost: who.lost, starts: [{ p: pin.pos.toArray(), q: pin.quat.toArray(), v: [0, 0, 0] }], hands: who.pose.hands.map((h) => h && h.pos.clone()) });
+    const piece = corpses.all.get(id)?.pieces[0];
+    if (piece) Object.assign(piece, { pin, spiked: true });
+  }
+  const throwPiece = (piece, v, spin) => piece.place(piece.pose.headPos.clone(), piece.pose.headQuat.clone(), v, spin, piece.arms.map((arm) => arm?.now.clone() ?? null));
+  const beside = (right, up, ahead) => new THREE3.Vector3(right, up, -ahead).applyAxisAngle(UP2, splinter.self.yaw + Math.PI); // seen from him
+  function beheaded(id) { // the body goes, the head stays
+    const pin = corpses.all.get(id)?.pieces[0]?.pin;
+    if (!pin) return;
+    corpses.rip(id, 0, 1, 1, [0, 1]);
+    const [rest, head] = corpses.all.get(id).pieces;
+    throwPiece(rest, beside(-2.6, 0.4, 0.9), beside(0.5, 0, 3));
+    Object.assign(head, { pin, spiked: true });
+  }
+  function flicked(id) {
+    const head = corpses.all.get(id)?.pieces.find((p) => p.spiked);
+    if (!head) return;
+    head.pin = null; head.spiked = false;
+    throwPiece(head, beside(4.2, 1.1, 1.2), beside(2, 5, -7));
   }
   // It has me: I hang in front of its face, its head goes round, my neck breaks, everything goes black.
   function neckGrabbed() {
@@ -935,6 +998,7 @@ async function createGame(container, options) {
     let headAt = headNow();
     if (!introActive) {
       const pressed = gates.update(dt, fingers);
+      doors.update(dt);
       underDoors(headAt);
       playGateSounds(pressed);
       // Tell the room about a gate this player just opened or closed.
@@ -1086,6 +1150,7 @@ async function createGame(container, options) {
     if (active || demoOverride) updateRictus(Math.min(dt, 0.1), active && !introActive);
     else rictus.rig.group.visible = false;
     if (active) updateVigil(Math.min(dt, 0.1), !introActive, inVR); else if (vigil) vigil.body.monkey.group.visible = false;
+    if (active) updateSplinter(Math.min(dt, 0.1), !introActive); else if (splinter) splinter.body.monkey.group.visible = false;
     updateIntro();
     updateBlack(dt);
     updateBanner(dt);
@@ -1129,7 +1194,7 @@ async function createGame(container, options) {
     trip = null; setPlace("main");
     starting = true; toStart(); starting = false;
     dying = null; fade = 0;
-    rictus.brain.reset(); vigil?.reset();
+    rictus.brain.reset(); vigil?.reset(); splinter?.reset();
     camera.position.set(0, 0, 0);
     camera.quaternion.identity();
     rig.position.set(SPAWN.x, SPAWN.y, SPAWN.z);
@@ -1167,7 +1232,7 @@ async function createGame(container, options) {
   renderer.xr.addEventListener("sessionstart", onStart);
   renderer.xr.addEventListener("sessionend", onEnd);
   if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-    window.__gronk = { vigil, updateVigil, splash, updateSplash, get trip() { return trip; }, pvp, corpses, corpseHands, objects, explosions, buttons, travel, setForm, bodies, get place() { return place; }, get form() { return form; }, get player() { return player; }, moveCarried, updateBanner, pulls, desktop, enterPC, leavePC, stepPC, toStart, setYaw(value) { yaw = value; }, rictus, updateRictus, updateBlack, updateRemotes, leader, get dying() { return dying; }, setAudio: useContext, soundContext, net, voice, remotes, pose, sendPose, state, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
+    window.__gronk = { vigil, updateVigil, splinter, doors, splash, updateSplash, get trip() { return trip; }, pvp, corpses, corpseHands, objects, explosions, buttons, travel, setForm, bodies, get place() { return place; }, get form() { return form; }, get player() { return player; }, moveCarried, updateBanner, pulls, desktop, enterPC, leavePC, stepPC, toStart, setYaw(value) { yaw = value; }, rictus, updateRictus, updateBlack, updateRemotes, leader, get dying() { return dying; }, setAudio: useContext, soundContext, net, voice, remotes, pose, sendPose, state, mirror, gates, glass, boxesNear, computer, settings, startIntro, updateIntro,
       get introActive() { return introActive; },
       setIntroElapsed(seconds) { introStart = performance.now() - seconds * 1000; },
       stepVR, renderer, scene, rig, camera,

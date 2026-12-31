@@ -109,7 +109,7 @@ fill([-32.5, -32.25], [UPPER, UPPER + 0.5], [28.5, 31.5]);                      
 // Upstairs: a corridor with an office, a locker room, a machine room and a big bunk room, and the attic over the canteen.
 const upstairs = { ambient: [0.215, 0.21, 0.2], ...boards };
 room("upper", [-29.5, 9.5], [UPPER, 4.25], [28.5, 31.5], cold, upstairs);
-room("upper", [-25, -15], [UPPER, 4.25], [24, 28], warm, upstairs); room("upper", [-21.5, -19], [UPPER, 3.5], [28, 28.5], cold);
+room("upper", [-23.75, -14], [UPPER, 4.25], [24, 28], warm, upstairs); room("upper", [-21.5, -19], [UPPER, 3.5], [28, 28.5], cold);
 room("upper", [-11.5, -2], [UPPER, 4.25], [24, 28], cold, upstairs); room("upper", [-8.5, -6], [UPPER, 3.5], [28, 28.5], cold);
 room("upper", [-28, -16], [UPPER, 4.25], [32, 35.5], cold, upstairs); room("upper", [-24, -21.5], [UPPER, 3.5], [31.5, 32], cold);
 room("bunks", [-2.5, 0.5], [UPPER, 3.5], [31.5, 32], cold);
@@ -508,12 +508,12 @@ for (const x of [-26, -20.2, -13.5, -7.2, -1, 7.7]) panel(x, 4.25, 30, 2.6, true
 pipe([[-29.5, 3.75, 31.12], [9.5, 3.75, 31.12]], 0.17, "rust", { wall: [0, 0, 1], reach: 0.3, spacing: 4 });
 sign("incident", "-z", -12.5, 2.75, 31.5, 1.9, 1.0);
 // Office.
-for (const x of [-22.6, -17.4]) panel(x, 4.25, 26, 2.6);
-for (const x of [-22.9, -17.3]) { block([x, UPPER + 0.34, 24.75], [2.4, 0.06, 0.95], "desk"); for (const s of [-1, 1]) block([x + s * 1.05, UPPER + 0.155, 24.75], [0.12, 0.31, 0.8], "skirting"); }
-prop("desk_lamp", -22.0, UPPER + 0.37, 24.55, 25, { paint: "greypaint" }); glow(-22.1, UPPER + 0.95, 24.8, LANTERN, 1.8, 4);
-prop("desk_lamp", -16.45, UPPER + 0.37, 24.5, -20, { paint: "redpaint" });
-for (const z of [25.3, 26.9]) prop("cabinet", -24.55, UPPER, z, 90, { paint: "greypaint" });
-prop("chest", -20.1, UPPER, 24.5, 0); prop("bin", -18.6, UPPER, 24.4, 0); stockedRack(-15.65, UPPER, 26.6, -90, 1, true);
+for (const x of [-21.6, -16.4]) panel(x, 4.25, 26, 2.6);
+for (const x of [-22.35, -16.6]) { block([x, UPPER + 0.34, 24.75], [2.4, 0.06, 0.95], "desk"); for (const s of [-1, 1]) block([x + s * 1.05, UPPER + 0.155, 24.75], [0.12, 0.31, 0.8], "skirting"); }
+prop("desk_lamp", -21.45, UPPER + 0.37, 24.55, 25, { paint: "greypaint" }); glow(-21.55, UPPER + 0.95, 24.8, LANTERN, 1.8, 4);
+prop("desk_lamp", -15.75, UPPER + 0.37, 24.5, -20, { paint: "redpaint" });
+prop("cabinet", -23.3, UPPER, 27.1, 90, { paint: "greypaint" });
+prop("chest", -19.6, UPPER, 24.5, 0); prop("bin", -18.35, UPPER, 24.4, 0); stockedRack(-14.65, UPPER, 26.6, -90, 1, true);
 // Locker room.
 for (const x of [-9.2, -4.3]) panel(x, 4.25, 26, 2.6, true);
 for (const x of [-10.6, -9.05, -7.5, -5.95, -4.4, -2.85]) prop("cabinet", x, UPPER, 24.45, 0, { paint: "bluepaint" });
@@ -524,7 +524,7 @@ for (const x of [-25, -19]) panel(x, 4.25, 33.8, 3.0, true);
 for (const x of [-26.6, -24.6]) { prop("tank", x, UPPER, 34.35, 180, { scale: 0.85 }); pipe([[x, UPPER + 2.28, 34.35], [x, 4.25, 34.35]], 0.15, "greenpaint", { spacing: 1.2 }); }
 pipe([[-23.5, 3.0, 35.1], [-16, 3.0, 35.1]], 0.26, "rust", { wall: [0, 0, 1], reach: 0.4, spacing: 2.8 });
 barrel(-16.5, UPPER, 32.6, "yellowpaint"); barrel(-16.55, UPPER, 33.35, "rust", 40); prop("cabinet", -19.6, UPPER, 35.05, 180, { paint: "greypaint" }); prop("chest", -17.8, UPPER, 34.9, 180);
-// Bunk room: two rows of beds near the door. The far half is dark and stays empty: something will live here one day, like in the pump room.
+// Bunk room: two rows of beds near the door. The far half is dark and stays empty: Splinter lives here (HOME and ROOM in splinter.js).
 for (const z of [35, 40]) panel(-1, 5, z, 3.4, true);
 panel(-1, 5, 48.5, 1.1, true); glow(-1, 2.0, 50.3, "#ff3020", 0.35, 5); prop("door_signal", -1, UPPER + 1.5, 51, 180);
 for (const [k, z] of [34.0, 36.1, 38.2, 40.3, 42.4].entries()) {

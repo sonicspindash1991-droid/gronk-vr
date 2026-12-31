@@ -7,6 +7,7 @@ export default {
   "Rictus.fbx": "./Rictus.fbx",
   "Undertow.fbx": "./Undertow.fbx",
   "Vigil.fbx": "./Vigil.fbx",
+  "Splinter.fbx": "./Splinter.fbx",
   "Fur_Color.png": "./textures/Fur_Color.png",
   "Skin.png": "./textures/Skin.png",
   "Eyes.png": "./textures/Eyes.png",
@@ -45,5 +46,8 @@ export default {
   "splash.wav": "./splash.wav",
   "undertow.wav": "./undertow.wav",
   "bone_crack.wav": "./bone_crack.wav",
-  "neck_snap.wav": "./neck_snap.wav"
+  "neck_snap.wav": "./neck_snap.wav",
+  "splinter_laugh.wav": "./splinter_laugh.wav",
+  "door_hit.wav": "./door_hit.wav",
+  "door_break.wav": "./door_break.wav"
 };

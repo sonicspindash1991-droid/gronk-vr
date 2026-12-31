@@ -4,13 +4,14 @@ import { MAP_BOXES } from "./map.js";
 import { Monkey } from "./monkey.js";
 import { KILL } from "./rictus_brain.js";
 import { NECK, twistAt } from "./vigil.js";
+import { IMPALE } from "./splinter.js";
 
 const COLOR = "#22d3ee";
 const EYES = 0.56;     // eye height above the floor
 const MOST = 7;        // one more, and the oldest one makes room
 const FAR = 80;
 
-export function createDummies(scene, template, camera, rictus, vigil = null) {
+export function createDummies(scene, template, camera, rictus, vigil = null, splinter = null) {
   const list = [], solid = MAP_BOXES.filter((b) => b.kind !== "quiet"); // everything but glass
   const { hit } = rictus.nav, ray = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), offset = new THREE.Vector3(), turn = new THREE.Quaternion();
   let holding = null, mouse = { x: 0, y: 0 }, clock = 0, count = 0;
@@ -94,7 +95,7 @@ export function createDummies(scene, template, camera, rictus, vigil = null) {
     update(dt) {
       clock += dt;
       for (const dummy of [...list]) {
-        const foe = [rictus, vigil].find((m) => m?.victim?.id === dummy.id), victim = foe?.victim;
+        const foe = [rictus, vigil, splinter].find((m) => m?.victim?.id === dummy.id), victim = foe?.victim;
         dummy.caught = Boolean(victim) && !(foe === vigil && victim.time > NECK.DROP);
         if (victim && foe === vigil) {
           dummy.twist = twistAt(victim.time); dummy.fall = 0; dummy.dead = victim.time >= NECK.DROP ? 1.5 : 0;
@@ -103,9 +104,9 @@ export function createDummies(scene, template, camera, rictus, vigil = null) {
         } else if (dummy.dead && (dummy.dead -= dt) <= 0) { remove(dummy); continue; }
         if (dummy.caught) {
           if (holding === dummy) holding = null;
-          if (victim.eaten) { remove(dummy); continue; }
-          if (victim.time > KILL.GRAB * 0.5) dummy.yaw = rictus.self.yaw; // face to face
-          const at = rictus.held(victim.time);
+          if (foe === rictus ? victim.eaten : victim.time > IMPALE.RIP) { remove(dummy); continue; }
+          if (victim.time > KILL.GRAB * 0.5) dummy.yaw = foe.self.yaw; // face to face
+          const at = foe.held(victim.time);
           dummy.x = at.x; dummy.y = at.y; dummy.z = at.z;
         } else if (holding === dummy) carry(dummy);
         else {

@@ -239,6 +239,7 @@ export function createNav(home, forbidden = () => false) {
     nearest, linked, path, straight, floor, hit,
     sees: (a, b) => !hit(a, b, solid),
     gated: (a, b) => Boolean(hit(a, b, gateBoxes)), // is there a closed gate between them? He can look through one, but not reach through
+    gateAhead(a, b) { const h = hit(a, b, gateBoxes); return h ? GATES.findIndex((g) => g.box === h.box) : -1; }, // which closed gate that is, or -1
     places: () => { const list = []; for (let n = 0; n < count; n++) if (known[n]) list.push(n); return list; }
   };
 }

@@ -6,20 +6,37 @@ import { playSound } from "./sound.js";
 const TRAVEL_TIME = 1.1;   // seconds to slide all the way (dooropen.wav slams at this moment: see TRAVEL in tools/make_sounds.py)
 const REACH = 0.13;        // how close a hand must be to press a button
 
+// The parts, not the group: world.js decides about that one.
+const show = (g, on) => { for (const part of g.mesh?.children ?? []) part.visible = on; };
+
 export function createGates() {
-  const gates = GATES.map((gate) => ({ gate, open: 0, target: 0, pressed: false, mesh: null }));
-  const falling = [];
+  const gates = GATES.map((gate) => ({ gate, open: 0, target: 0, pressed: false, mesh: null, broken: 0 })); // broken: seconds until it is back, 0 = whole. Until then it counts as open
+  const falling = [], back = [];
   return {
     gates,
     falling, // gates that moved down in the last update: { box, was: how high the bottom edge was before }
+    back, // gates that came back in the last update: they appear at the top and slide down, shut
+    // Splinter breaks one (door_break.js draws the pieces).
+    smash(i, seconds) {
+      const g = gates[i];
+      Object.assign(g, { broken: seconds, open: 1, target: 1 });
+      placeGate(g.gate, -40); // far below the map: nobody bumps into it
+      show(g, false);
+    },
     // hands: positions of the hands (null when not tracked).
     // Returns { pressed: a button was just pushed, moving: null, or how far along (0-1) a gate that just set off already was }.
     update(dt, hands) {
       let pressed = false, moving = null;
-      falling.length = 0;
+      falling.length = back.length = 0;
       for (const g of gates) {
         const touching = g.gate.buttons.some((b) => hands.some((h) => h
           && Math.abs(h.x - b.x) < 0.1 + REACH && Math.abs(h.y - b.y) < 0.13 + REACH && Math.abs(h.z - b.z) < 0.1 + REACH));
+        if (g.broken > 0) {
+          g.pressed = touching;
+          if ((g.broken -= dt) > 0) continue;
+          Object.assign(g, { broken: 0, target: 0 });
+          placeGate(g.gate, 1); show(g, true); back.push(g);
+        }
         const before = g.target;
         if (touching && !g.pressed) { g.target = g.target ? 0 : 1; pressed = true; }
         g.pressed = touching;
