@@ -7,8 +7,8 @@
 <link rel="icon" href="./favicon.png" type="image/png">
 <!--
   "Spectate" on the home page. Fly around the map on a PC, without a headset. No gravity, no walls.
-  Rictus is here too. He cannot see you, but he does hunt the gronk dummies you put down (scripts/dummies.js).
-  He never hunts in the lobby or the hall behind it: see SAFE_AREAS in scripts/rictus_brain.js.
+  Rictus and Splinter are here too. They cannot see you, but they do hunt the gronk dummies you put down (scripts/dummies.js).
+  They never hunt in the lobby or the hall behind it: see SAFE_AREAS in scripts/rictus_brain.js.
   It shows the same map as the game (scripts/map.js), so refresh this page after changing the map.
   Like the game, it needs a web address (https:// or localhost), not a file opened straight off a disk.
 -->
@@ -73,6 +73,8 @@ import { createPool } from "./scripts/splash_view.js";
 import { layout, partOf } from "./scripts/splash_map.js";
 import { createRictus, loadRictus, setEars } from "./scripts/rictus.js";
 import { createVigil, loadVigil } from "./scripts/vigil.js";
+import { createSplinter, loadSplinter } from "./scripts/splinter.js";
+import { createDoorBreaker } from "./scripts/door_break.js";
 import { careForSound, loadSounds, soundContext, unlockSound } from "./scripts/sound.js";
 import { createDummies } from "./scripts/dummies.js";
 import { loadMonkey } from "./scripts/monkey.js";
@@ -164,12 +166,15 @@ function fly(dt) {
 }
 
 try {
-  const gates = createGates(), gronk = loadMonkey(assets), monster = loadRictus(), angel = loadVigil();
+  const gates = createGates(), gronk = loadMonkey(assets), monster = loadRictus(), angel = loadVigil(), spiked = loadSplinter();
   const [{ mirror, gateMeshes, glass, keys, update }, rictus, monkey] = await Promise.all([
     buildWorld(scene, gronk, monster), createRictus(scene, { model: monster, gateOpen: (i) => gates.gates[i].open > 0.85 }), gronk
   ]);
   const vigil = createVigil(scene, { model: await angel, nav: rictus.nav, gateOpen: (i) => gates.gates[i].open > 0.85 });
-  dummies = createDummies(scene, monkey, camera, rictus, vigil);
+  const doors = createDoorBreaker(scene, gates);
+  const splinter = createSplinter(scene, { model: await spiked, nav: rictus.nav, blood: rictus.blood, gateOpen: (i) => gates.gates[i].open > 0.85, onHit: doors.hit, onBreak: doors.smash });
+  dummies = createDummies(scene, monkey, camera, rictus, vigil, splinter);
+  const preyOf = (who) => dummies.list.filter((d) => !d.dead && ![rictus, vigil, splinter].some((m) => m && m !== who && m.victim?.id === d.id));
   // Vigil: your camera is the one that looks at it, and then it hunts every dummy that is close to it.
   const seenBy = new THREE.Frustum();
   function updateVigil(dt) {
@@ -179,7 +184,7 @@ try {
     const looks = Math.hypot(c.x - self.x, c.z - self.z) < 45 && vigil.inView(seenBy, c);
     vigil.look("camera", looks);
     if (looks) for (const d of dummies.list) if (vigil.near(d)) vigil.marked.add(d.id);
-    vigil.update(dt, dummies.list.filter((d) => rictus.victim?.id !== d.id && !d.dead), true, true, true);
+    vigil.update(dt, preyOf(vigil), true, true, true);
   }
   const spawnButton = document.getElementById("dummy");
   spawnButton.onclick = () => {
@@ -192,7 +197,7 @@ try {
   gates.gates.forEach((g, i) => { g.mesh = gateMeshes[i]; });
   status.hidden = true;
   where.hidden = document.getElementById("tools").hidden = false;
-  const DOING = { idle: "standing", walk: "walking around", notice: "noticed a gronk", run: "chasing", kill: "eating" };
+  const DOING = { idle: "standing", walk: "walking around", notice: "noticed a gronk", run: "chasing", kill: "eating", smash: "breaking a door" };
   // DON'T SPLASH: only the map. Nobody plays here, so Undertow stays away.
   const pool = createPool(scene);
   let last = 0, level = 0, place = "main";
@@ -204,6 +209,7 @@ try {
     computer.update(dt, [null, null]);
     playGateSounds(gates.update(dt, pushDoor ? [gates.gates.flatMap((g) => g.gate.buttons).sort((a, b) => camera.position.distanceTo(a) - camera.position.distanceTo(b))[0]] : [], null)); // F puts a pretend hand on the button
     pushDoor = false;
+    doors.update(dt);
     glass.update(dt);
     if (smashWindow) { // as if somebody jumped through it, away from the camera
       const c = camera.position, middle = (g) => new THREE.Vector3((g.x[0] + g.x[1]) / 2, (g.y[0] + g.y[1]) / 2, g.z);
@@ -215,7 +221,8 @@ try {
       smashWindow = null;
     }
     dummies.update(dt);
-    rictus.update(dt, dummies.list.filter((d) => vigil?.victim?.id !== d.id && !d.dead));
+    rictus.update(dt, preyOf(rictus));
+    splinter?.update(dt, preyOf(splinter));
     updateVigil(dt);
     if (soundContext()) { careForSound(); setEars(soundContext(), camera.position, camera.quaternion); }
     if (nextLevel) { nextLevel = false; level = (level % 8) + 1; pool.setLevel(layout(level, 1 + Math.floor(Math.random() * 1e6)), level); }
@@ -228,9 +235,9 @@ try {
     }
     renderer.render(scene, camera);
     const { x, y, z } = camera.position;
-    where.textContent = `x ${x.toFixed(1)}   y ${y.toFixed(1)}   z ${z.toFixed(1)}   Rictus: ${DOING[rictus.self.state]}${vigil ? `   Vigil: ${{ still: "a statue", awake: vigil.self.moving ? "running" : "frozen", kill: "breaking a neck" }[vigil.self.state]}` : ""}`;
+    where.textContent = `x ${x.toFixed(1)}   y ${y.toFixed(1)}   z ${z.toFixed(1)}   Rictus: ${DOING[rictus.self.state]}${vigil ? `   Vigil: ${{ still: "a statue", awake: vigil.self.moving ? "running" : "frozen", kill: "breaking a neck" }[vigil.self.state]}` : ""}${splinter ? `   Splinter: ${splinter.self.state === "kill" ? "impaling" : DOING[splinter.self.state]}` : ""}`;
   });
-  if (["localhost", "127.0.0.1"].includes(location.hostname)) window.__test = { renderer, vigil, rictus, dummies, camera, scene, gates, setFree, get audio() { return soundContext(); }, look(y, p) { yaw = y; pitch = p; } };
+  if (["localhost", "127.0.0.1"].includes(location.hostname)) window.__test = { renderer, vigil, splinter, doors, rictus, dummies, camera, scene, gates, setFree, get audio() { return soundContext(); }, look(y, p) { yaw = y; pitch = p; } };
 } catch (error) {
   console.error(error);
   status.textContent = "The map could not load. Refresh to retry; the browser console (F12) says what went wrong.";
